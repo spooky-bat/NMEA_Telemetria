@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.10.0] - 2026-12-11
+
+### Added
+- `tools/maps/` - folder na mapy CSV; wzorzec `rzeczywista_mapa.csv`
+  przeniesiony z `tools/` do `tools/maps/`.
+- `tools/csv_to_nmea.py` 0.2.0 - bez `--csv` skrypt skanuje `tools/maps/`,
+  pokazuje numerowaną listę plików z liczbą punktów i prosi o wybór mapy.
+  Nowe flagi `--list` (sam podgląd) i `--maps-dir KATALOG` (inny folder).
+  Pusty folder, brak pliku i błędny wybór kończą się czytelnym komunikatem.
+
+### Changed
+- `README.md` i `docs/workflow_cheatsheet.md` - nowa lokalizacja map,
+  przykłady z wyborem mapy oraz rozszerzona tabela flag konwertera.
+
 ## [0.9.0] - 2026-12-11
 
 ### Added

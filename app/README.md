@@ -51,7 +51,8 @@ app/
 ├── tools/
 │   ├── database_viewer.py
 │   ├── csv_to_nmea.py       # CSV -> zdania NMEA (GGA/DPT/DBT)
-│   └── rzeczywista_mapa.csv # referencyjny plik CSV do konwertera
+│   └── maps/                # mapy CSV do konwertera
+│       └── rzeczywista_mapa.csv  # referencyjny plik CSV
 ├── config/
 │   └── settings.json
 ├── docs/
@@ -205,20 +206,36 @@ pomiarów), `--database SCIEZKA`, `--interval SEK`.
 
 ### 5. Własne dane z CSV (konwerter NMEA)
 
-Zamiast generować trasę w symulatorze, można podać własny plik CSV
-z punktami pomiarowymi i zamienić go na zdania NMEA:
+Zamiast generować trasę w symulatorze, można podać własne mapy CSV
+z punktami pomiarowymi i zamienić je na zdania NMEA. Mapy trzymamy w
+`tools/maps/`; każdy plik ma format jak `tools/maps/rzeczywista_mapa.csv`.
+
+Podgląd dostępnych map:
 
 ```bash
-python tools/csv_to_nmea.py --csv tools/rzeczywista_mapa.csv --output sentencje.txt
+python tools/csv_to_nmea.py --list
+```
+
+Wybór mapy z listy i konwersja:
+
+```bash
+python tools/csv_to_nmea.py --output tools/sentencje.txt
+```
+
+Skrypt wypisze numerowaną listę plików z `tools/maps/` (z liczbą punktów)
+i poprosi o numer. Jawna ścieżka działa bez pytania:
+
+```bash
+python tools/csv_to_nmea.py --csv tools/maps/rzeczywista_mapa.csv --output tools/sentencje.txt
 ```
 
 Plik CSV ma trzy kolumny: `latitude,longitude,depth_m` (stopnie dziesiętne
 i głębokość w metrach). Pierwsza linia to nagłówek; przy pliku bez nagłówka
 dodaj `--no-header`. Konwerter tworzy dla każdego punktu komplet GGA + DPT +
 DBT z prawdziwą sumą kontrolną. Zły wiersz jest pomijany z ostrzeżeniem,
-brak pliku kończy się czytelnym błędem. Wynik (`--output` lub stdout) to
-gotowe zdania NMEA z końcówkami CR LF, które można wysłać przez symulator.
-Wzorcowy plik: `tools/rzeczywista_mapa.csv` (5 punktów w okolicy 54.3520 N).
+brak pliku lub pusty folder kończy się czytelnym błędem. Wynik (`--output`
+lub stdout) to gotowe zdania NMEA z końcówkami CR LF, które można wysłać przez
+symulator. Inny folder map: `--maps-dir KATALOG`.
 
 ### 6. Kopia zapasowa (terminal 4)
 

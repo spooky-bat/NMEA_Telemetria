@@ -18,7 +18,7 @@ własnym oknie terminala - to osobne procesy, a nie jeden wielki skrypt.
 | Kopie zapasowe | `app/data/backups/` | `storage.backup_directory` lub `--output` |
 | Logi programów | `app/logs/<program>.log` | `logging.directory` w konfiguracji |
 | Schemat bazy | `app/storage/schema.sql` | plik projektu (nie ruszać ręcznie) |
-| Plik CSV z danymi | dowolne miejsce, np. `app/tools/` | wybierasz sam |
+| Plik CSV z danymi | `app/tools/maps/` | folder map lub `--maps-dir` |
 | Plik zdań NMEA (`--output`) | dowolne miejsce, np. `app/tools/sentencje.txt` | opcja `--output` konwertera |
 
 Ścieżki względne liczą się od katalogu, z którego uruchamiasz program. Jeśli
@@ -40,9 +40,10 @@ latitude,longitude,depth_m
 54.35220,18.64680,12.80
 ```
 
-Gdzie go położyć: najlepiej w `app/tools/` (obok `rzeczywista_mapa.csv`), ale
-może być w dowolnym miejscu - podajesz ścieżkę w `--csv`. Wzorcowy plik to
-`app/tools/rzeczywista_mapa.csv`.
+Gdzie go położyć: w folderze map `app/tools/maps/`, obok wzorca
+`rzeczywista_mapa.csv`. Możesz tam wrzucić wiele plików - konwerter pokaże je
+jako listę do wyboru. Plik spoza folderu też zadziała, jeśli podasz `--csv`.
+Wzorcowy plik to `app/tools/maps/rzeczywista_mapa.csv`.
 
 Zasady:
 - stopnie dziesiętne (nie `ddmm.mmmm`), minus dla S i W,
@@ -67,8 +68,22 @@ istniejące dane nie znikają.
 
 ### Krok 2 - zamień CSV na zdania NMEA
 
+Najpierw zobacz, jakie mapy leżą w `tools/maps/`:
+
 ```bash
-python tools/csv_to_nmea.py --csv tools/rzeczywista_mapa.csv --output tools/sentencje.txt
+python tools/csv_to_nmea.py --list
+```
+
+Potem uruchom konwersję - skrypt pokaże numerowaną listę i poprosi o numer:
+
+```bash
+python tools/csv_to_nmea.py --output tools/sentencje.txt
+```
+
+Jawna ścieżka (bez pytania):
+
+```bash
+python tools/csv_to_nmea.py --csv tools/maps/rzeczywista_mapa.csv --output tools/sentencje.txt
 ```
 
 Efekt: `tools/sentencje.txt` z liniami typu `$GPGGA,...`, `$SDDPT,...`, `$SDDBT,...`.
@@ -159,7 +174,9 @@ Różnica: pomijasz krok z `csv_to_nmea.py` i nie podajesz `--data-file`.
 
 | Flaga | Znaczenie |
 |---|---|
-| `--csv PLIK` | wejściowy plik CSV (wymagane) |
+| `--csv PLIK` | jawny plik CSV; bez tego lista map i wybór numeru |
+| `--maps-dir KATALOG` | inny folder map; domyślnie `tools/maps/` |
+| `--list` | pokaż mapy i zakończ (bez konwersji) |
 | `--no-header` | pierwszy wiersz to dane, nie nagłówek |
 | `--output PLIK` | zapisz zdania NMEA do pliku; bez tego na ekran |
 
@@ -202,11 +219,15 @@ Różnica: pomijasz krok z `csv_to_nmea.py` i nie podajesz `--data-file`.
 ## 7. Szybka checklista
 
 1. `python storage/init_database.py`
-2. Połóż CSV w `app/tools/` (np. `moja_mapa.csv`).
-3. `python tools/csv_to_nmea.py --csv tools/moja_mapa.csv --output tools/sentencje.txt`
-4. `python receiver/receiver.py` (terminal 1)
-5. `python simulator/simulator.py --data-file tools/sentencje.txt --frames 5` (terminal 2)
-6. `python tools/database_viewer.py --interval 2` (terminal 3)
-7. `python storage/backup_database.py --keep 5` (kiedy chcesz kopię)
+2. Wrzuć CSV do `app/tools/maps/` (np. `moja_mapa.csv`).
+3. `python tools/csv_to_nmea.py --list` - sprawdź, czy mapa jest na liście.
+4. `python tools/csv_to_nmea.py --output tools/sentencje.txt` - wybierz numer mapy.
+5. `python receiver/receiver.py` (terminal 1)
+6. `python simulator/simulator.py --data-file tools/sentencje.txt --frames 5` (terminal 2)
+7. `python tools/database_viewer.py --interval 2` (terminal 3)
+8. `python storage/backup_database.py --keep 5` (kiedy chcesz kopię)
+
+Skrót: zamiast kroków 3-4 możesz podać jawnie
+`--csv tools/maps/moja_mapa.csv`.
 
 Baza: `app/data/bathymetry.db`. Kopie: `app/data/backups/`. Logi: `app/logs/`.
