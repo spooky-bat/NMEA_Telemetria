@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.4.0] - 2026-12-11
+
+### Added
+- `simulator/nmea_generator.py` - generator zdań NMEA 0183: GGA (pozycja, jakość
+  fixa, satelity, HDOP, wysokość), DPT (głębokość i offset w metrach) oraz DBT
+  (ta sama głębokość w stopach, metrach i sążniach). Suma kontrolna jest zawsze
+  liczona z treści zdania, nigdy wstawiana jako placeholder.
+- Konwersja stopni dziesiętnych na format NMEA `ddmm.mmmm` / `dddmm.mmmm`
+  z półkulą N/S oraz E/W i zaokrąglaniem minut do 60. Współrzędna spoza
+  zakresu geograficznego zatrzymuje symulator zamiast trafić do strumienia.
+- Symulacja ruchu: pozycja przesuwa się o krok na komplet zdań, a głębokość
+  chodzi w zadanym zakresie i zawraca na granicy.
+- `verify_sentence()` - kontrola budowy zdania i sumy kontrolnej, używana przez
+  symulator przed wysyłką oraz w testach.
+- Parametry generatora w `config/settings.json`: `sentence_types`,
+  `start_latitude`, `start_longitude`, `latitude_step`, `longitude_step`,
+  `depth_start_m`, `depth_min_m`, `depth_max_m`, `depth_step_m`,
+  `depth_offset_m`.
+
+### Changed
+- `simulator/simulator.py` 0.2.0 - wysyła komplet zdań NMEA zamiast porcji
+  testowych, liczy komplety i zdania, pokazuje ostatnie zdanie oraz typy zdań.
+  `--frames` oznacza teraz liczbę kompletów.
+- `simulator/simulator_config.py` 0.2.0 - buduje `GeneratorConfig` i normalizuje
+  typy zdań do wielkich liter.
+- `common/config.py` 0.3.0 - walidacja parametrów generatora, w tym zakresów
+  geograficznych, nieujemnych głębokości i listy typów zdań bez duplikatów.
+  Funkcja `_check_number` obsługuje teraz także górny zakres i odrzuca NaN.
+- `README.md` - opis generatora, przykładowe zdania i znaczenie `--frames`.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

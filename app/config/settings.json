@@ -14,7 +14,17 @@
   "simulator": {
     "interval_ms": 1000,
     "connect_timeout_s": 3.0,
-    "reconnect_delay_s": 2.0
+    "reconnect_delay_s": 2.0,
+    "sentence_types": ["GGA", "DPT", "DBT"],
+    "start_latitude": 54.3520,
+    "start_longitude": 18.6466,
+    "latitude_step": 0.00005,
+    "longitude_step": 0.00008,
+    "depth_start_m": 12.0,
+    "depth_min_m": 5.0,
+    "depth_max_m": 30.0,
+    "depth_step_m": 0.4,
+    "depth_offset_m": 0.0
   },
   "receiver": {
     "chunk_size": 4096,

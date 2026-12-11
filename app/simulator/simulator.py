@@ -1,9 +1,9 @@
 """
 Module: simulator.py
-Version: 0.1.0
+Version: 0.2.0
 Description: Samodzielny program symulatora nadajnika. Łączy się z odbiornikiem
-przez TCP, cyklicznie wysyła porcje danych i pokazuje na bieżąco stan transmisji.
-Na etapie 3 wysyła proste porcje testowe - generator NMEA powstaje w etapie 4.
+przez TCP, cyklicznie wysyła komplet zdań NMEA 0183 (GGA, DPT, DBT) i pokazuje
+na bieżąco stan transmisji, liczbę zdań oraz ostatnią ramkę.
 """
 
 from __future__ import annotations
@@ -41,10 +41,11 @@ from common.terminal import (  # noqa: E402
     is_interactive,
     print_panel,
 )
+from simulator.nmea_generator import NmeaGenerator, verify_sentence  # noqa: E402
 from simulator.simulator_config import SimulatorConfig  # noqa: E402
 
 # Wersja prezentowana w panelu programu. Odpowiada wersji tego pliku.
-PROGRAM_VERSION = "v0.1.0"
+PROGRAM_VERSION = "v0.2.0"
 
 # Co ile sekund rysujemy panel. Sekunda byłaby zbyt wolna, żeby zauważyć
 # zmiany stanu połączenia, a kilkanaście razy na sekundę to już migotanie.
@@ -57,23 +58,27 @@ REDIRECTED_PANEL_INTERVAL_S = 5.0
 # Co ile sekund zapisujemy podsumowanie liczników do pliku logu.
 SUMMARY_INTERVAL_S = 30.0
 
+# Ile znaków ostatniego zdania mieści się w panelu bez rozjechania ramki.
+SENTENCE_PREVIEW_CHARS = 66
+
 
 @dataclass
 class SimulatorMetrics:
     """Liczniki i stan jednej sesji symulatora.
 
     Każda liczba rośnie wyłącznie po realnym zdarzeniu: udanym połączeniu,
-    wysłanej porcji, błędzie gniazda. Panel nie symuluje aktywności.
+    wysłanym komplecie zdań, błędzie gniazda. Panel nie symuluje aktywności.
     """
 
     started_at: float = field(default_factory=time.monotonic)
     status: str = "CONNECTING"
     connections: int = 0
     connect_attempts: int = 0
-    messages_sent: int = 0
+    cycles_sent: int = 0
+    sentences_sent: int = 0
     bytes_sent: int = 0
     errors: int = 0
-    last_payload: bytes = b""
+    last_sentence: str = ""
     last_sent_at: float | None = None
 
     @property
@@ -85,12 +90,12 @@ class SimulatorMetrics:
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     """Czyta argumenty wiersza poleceń.
 
-    --frames ogranicza liczbę porcji (0 = bez limitu) i jest przydatne do
-    testów oraz krótkich demonstracji. --interval nadpisuje tempo z pliku
+    --frames ogranicza liczbę kompletów zdań (0 = bez limitu) i jest przydatne
+    do testów oraz krótkich demonstracji. --interval nadpisuje tempo z pliku
     konfiguracji, żeby nie trzeba było go zmieniać przy każdym teście.
     """
     parser = argparse.ArgumentParser(
-        description="Symulator nadajnika TCP dla prototypu telemetrii NMEA."
+        description="Symulator nadajnika TCP z generatorem zdań NMEA 0183."
     )
     parser.add_argument(
         "--host",
@@ -107,26 +112,19 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         "--interval",
         type=float,
         metavar="SEK",
-        help="Odstęp między porcjami w sekundach; domyślnie z config/settings.json",
+        help="Odstęp między kompletami zdań w sekundach; domyślnie z konfiguracji",
     )
     parser.add_argument(
         "--frames",
         type=int,
         default=0,
         metavar="N",
-        help="Ile porcji wysłać i zakończyć; 0 = wysyłaj bez limitu (domyślnie 0)",
+        help=(
+            "Ile kompletów zdań wysłać i zakończyć; 0 = bez limitu "
+            "(domyślnie 0)"
+        ),
     )
     return parser.parse_args(argv)
-
-
-def build_test_payload(sequence: int) -> bytes:
-    """Buduje porcję danych testowych etapu 3.
-
-    To jeszcze nie jest zdanie NMEA - parser pojawia się w etapie 5, a generator
-    w etapie 4. Treść jest celowo czytelna, z numerem porcji i zakończeniem
-    CR LF, żeby odbiornik mógł pokazać, że dane naprawdę przepłynęły siecią.
-    """
-    return f"STAGE3 TEST FRAME {sequence:06d}\r\n".encode("ascii")
 
 
 def connect_to_receiver(host: str, port: int, timeout_s: float) -> socket.socket:
@@ -140,6 +138,16 @@ def connect_to_receiver(host: str, port: int, timeout_s: float) -> socket.socket
     connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     connection.settimeout(timeout_s)
     return connection
+
+
+def build_cycle_payload(sentences: list[str]) -> bytes:
+    """Skleja zdania jednego cyklu w jedną porcję bajtów UTF-8/ASCII.
+
+    Wysyłamy komplet jednym sendall, bo zdania opisują ten sam moment pomiaru
+    i powinny trafić do strumienia razem. Odbiornik i tak traktuje TCP jako
+    strumień bajtów, więc nie zakłada, że jeden recv to jeden cykl.
+    """
+    return "".join(sentences).encode("ascii")
 
 
 def build_status_panel(
@@ -157,8 +165,8 @@ def build_status_panel(
     """
     uptime = metrics.uptime
     bytes_per_second = metrics.bytes_sent / uptime if uptime > 0 else 0.0
-    messages_per_second = (
-        metrics.messages_sent / uptime if uptime > 0 else 0.0
+    sentences_per_second = (
+        metrics.sentences_sent / uptime if uptime > 0 else 0.0
     )
     idle_seconds = (
         None
@@ -166,13 +174,18 @@ def build_status_panel(
         else time.monotonic() - metrics.last_sent_at
     )
 
+    # Ostatnie zdanie pokazujemy bez kończącego CR LF - to terminator ramki,
+    # a nie treść komunikatu. Reszta znaków przechodzi przez escape_preview,
+    # więc żaden bajt sterujący nie rozbije panelu.
+    last_sentence = metrics.last_sentence.rstrip("\r\n")
     preview = (
-        escape_preview(metrics.last_payload, 60)
-        if metrics.last_payload
+        escape_preview(last_sentence.encode("ascii"), SENTENCE_PREVIEW_CHARS)
+        if last_sentence
         else "-"
     )
 
-    limit_text = "bez limitu" if frames == 0 else f"{frames} porcji"
+    limit_text = "bez limitu" if frames == 0 else f"{frames} kompletów"
+    types_text = ", ".join(config.generator.sentence_types)
 
     rows: list[tuple[str, str] | str | None] = [
         ("STATUS", metrics.status),
@@ -180,22 +193,24 @@ def build_status_panel(
         ("PROTOKOL", config.protocol),
         ("UPTIME", format_duration(uptime)),
         ("INTERWAL", f"{interval_s:g} s | limit: {limit_text}"),
+        ("ZDANIA TYPY", types_text),
         None,
         ("PROBY POLACZENIA", format_count(metrics.connect_attempts)),
         ("POLACZENIA", format_count(metrics.connections)),
+        ("KOMPLETY", format_count(metrics.cycles_sent)),
         (
             "WYSLANO",
-            f"{format_count(metrics.messages_sent)} porcji / "
+            f"{format_count(metrics.sentences_sent)} zdań / "
             f"{format_bytes(metrics.bytes_sent)}",
         ),
         (
             "TEMPO",
-            f"{format_rate(messages_per_second, 'porcji/s')} | "
+            f"{format_rate(sentences_per_second, 'zdań/s')} | "
             f"{format_rate(bytes_per_second, 'B/s')}",
         ),
         ("BLEDY", format_count(metrics.errors)),
         None,
-        "OSTATNIA WYSLANA PORCJA:",
+        "OSTATNIE WYSLANE ZDANIE:",
         f"  {preview}",
         None,
         activity_indicator("TX", idle_seconds),
@@ -207,11 +222,13 @@ def build_status_panel(
 def log_summary(logger, metrics: SimulatorMetrics) -> None:
     """Zapisuje do pliku okresowy stan liczników symulatora."""
     logger.info(
-        "Podsumowanie: status=%s proby=%d polaczenia=%d porcje=%d bajty=%d bledy=%d czas=%s",
+        "Podsumowanie: status=%s proby=%d polaczenia=%d komplety=%d "
+        "zdania=%d bajty=%d bledy=%d czas=%s",
         metrics.status,
         metrics.connect_attempts,
         metrics.connections,
-        metrics.messages_sent,
+        metrics.cycles_sent,
+        metrics.sentences_sent,
         metrics.bytes_sent,
         metrics.errors,
         format_duration(metrics.uptime),
@@ -220,6 +237,7 @@ def log_summary(logger, metrics: SimulatorMetrics) -> None:
 
 def run_simulator(
     config: SimulatorConfig,
+    generator: NmeaGenerator,
     metrics: SimulatorMetrics,
     stop: ShutdownFlag,
     logger,
@@ -230,12 +248,11 @@ def run_simulator(
 ) -> None:
     """Główna pętla symulatora: łączenie, wysyłka, ponowne łączenie.
 
-    Pętla kończy się po wysłaniu limitu porcji albo po żądaniu zatrzymania.
+    Pętla kończy się po wysłaniu limitu kompletów albo po żądaniu zatrzymania.
     Każde zerwanie połączenia wraca do stanu RETRY i podejmuje kolejną próbę
     po reconnect_delay_s, więc symulator przeżywa restart odbiornika.
     """
     connection: socket.socket | None = None
-    sequence = 0
     last_draw = 0.0
     last_summary = time.monotonic()
     next_send_at = 0.0
@@ -244,7 +261,9 @@ def run_simulator(
     )
 
     try:
-        while not stop.requested and (frames == 0 or sequence < frames):
+        while not stop.requested and (
+            frames == 0 or metrics.cycles_sent < frames
+        ):
             now = time.monotonic()
 
             # Panel odświeżamy rzadko i zawsze w jednym miejscu pętli.
@@ -300,7 +319,31 @@ def run_simulator(
 
             now = time.monotonic()
             if now >= next_send_at:
-                payload = build_test_payload(sequence + 1)
+                try:
+                    sentences = generator.next_cycle()
+                except ValueError as error:
+                    # Generator sprawdził konfigurację przy starcie, więc ten
+                    # błąd oznacza niespójny stan wewnętrzny. Zatrzymujemy
+                    # pracę głośno, zamiast wysyłać dane, którym nie ufamy.
+                    metrics.errors += 1
+                    metrics.status = "ERROR"
+                    logger.error("Generator NMEA zgłosił błąd: %s", error)
+                    break
+
+                # Kontrola własna: każde wygenerowane zdanie musi mieć sumę
+                # kontrolną zgodną z treścią. Wykrywa to błąd w generatorze
+                # jeszcze przed wysłaniem czegokolwiek do odbiornika.
+                invalid = [item for item in sentences if not verify_sentence(item)]
+                if invalid:
+                    metrics.errors += 1
+                    metrics.status = "ERROR"
+                    logger.error(
+                        "Niepoprawna suma kontrolna w zdaniu: %s",
+                        escape_preview(invalid[0].encode("ascii"), 120),
+                    )
+                    break
+
+                payload = build_cycle_payload(sentences)
                 try:
                     connection.sendall(payload)
                 except OSError as error:
@@ -314,21 +357,25 @@ def run_simulator(
                     metrics.status = "RETRY"
                     continue
 
-                sequence += 1
-                metrics.messages_sent += 1
+                metrics.cycles_sent += 1
+                metrics.sentences_sent += len(sentences)
                 metrics.bytes_sent += len(payload)
-                metrics.last_payload = payload
+                metrics.last_sentence = sentences[-1]
                 metrics.last_sent_at = time.monotonic()
 
                 logger.debug(
-                    "Wysłano %d B: %s",
+                    "Wysłano komplet %d: %d zdań, %d B, ostatnie: %s",
+                    metrics.cycles_sent,
+                    len(sentences),
                     len(payload),
-                    escape_preview(payload, 120),
+                    escape_preview(
+                        sentences[-1].rstrip("\r\n").encode("ascii"), 120
+                    ),
                 )
 
                 next_send_at = time.monotonic() + interval_s
 
-                if frames and sequence >= frames:
+                if frames and metrics.cycles_sent >= frames:
                     break
 
             # Krótkie, przerywalne czekanie zamiast time.sleep, żeby Ctrl+C
@@ -388,11 +435,13 @@ def main(argv: list[str] | None = None) -> int:
     stop = ShutdownFlag()
     install_shutdown_handlers(stop)
 
+    generator = NmeaGenerator(config.generator)
     metrics = SimulatorMetrics()
 
     try:
         run_simulator(
             config,
+            generator,
             metrics,
             stop,
             logger,
@@ -405,7 +454,9 @@ def main(argv: list[str] | None = None) -> int:
         # Zabezpieczenie, gdyby handler sygnału nie zdążył zadziałać.
         stop.request()
 
-    metrics.status = "STOPPED" if stop.requested else "FINISHED"
+    if metrics.status != "ERROR":
+        metrics.status = "STOPPED" if stop.requested else "FINISHED"
+
     clear_screen()
     print_panel(
         build_status_panel(metrics, config, host, port, interval_s, arguments.frames)
@@ -414,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
 
     log_summary(logger, metrics)
     logger.info("Symulator zatrzymany")
-    return 0
+    return 1 if metrics.status == "ERROR" else 0
 
 
 if __name__ == "__main__":

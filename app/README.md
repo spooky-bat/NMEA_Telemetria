@@ -3,10 +3,10 @@
 Prototyp systemu telemetrycznego NMEA 0183: symulator nadajnika, odbiornik TCP,
 parser, normalizacja danych i zapis do SQLite.
 
-**Status:** Etap 3 z `PLAN.md` ukończony - wspólna konfiguracja, logowanie,
-warstwa bazy danych oraz rzeczywista transmisja TCP między dwoma niezależnymi
-procesami. Symulator wysyła na razie czytelne porcje testowe; generator zdań
-NMEA i parser pojawią się w etapach 4-5.
+**Status:** Etap 4 z `PLAN.md` ukończony - wspólna konfiguracja, logowanie,
+warstwa bazy danych, rzeczywista transmisja TCP oraz generator zdań NMEA 0183
+(GGA, DPT, DBT) z prawdziwymi sumami kontrolnymi. Odbiornik na razie liczy
+bajty i pokazuje surowe porcje; ramkowanie i parser pojawią się w etapie 5.
 
 ## Wymagania
 
@@ -95,25 +95,38 @@ python receiver/receiver.py --host 0.0.0.0
 python simulator/simulator.py
 ```
 
-Program łączy się z odbiornikiem, wysyła porcje danych w odstępie z konfiguracji
-i pokazuje stan połączenia, liczniki, tempo, ostatnią wysłaną porcję oraz błędy.
-Gdy odbiornik nie działa, symulator przechodzi w stan `RETRY` i ponawia próbę co
-`reconnect_delay_s`. Ctrl+C kończy pracę.
+Program łączy się z odbiornikiem, buduje komplet zdań NMEA 0183 na podstawie
+parametrów z konfiguracji i wysyła go w odstępie `interval_ms`. Panel pokazuje
+stan połączenia, liczbę kompletów i zdań, liczbę bajtów, tempo, ostatnie zdanie
+oraz błędy. Gdy odbiornik nie działa, symulator przechodzi w stan `RETRY`
+i ponawia próbę co `reconnect_delay_s`. Ctrl+C kończy pracę.
 
-Krótki test z limitem porcji:
+Krótki test z limitem kompletów:
 
 ```bash
 python simulator/simulator.py --frames 10 --interval 0.5
 ```
 
 Parametry: `--host`, `--port`, `--interval SEK`, `--frames N` (0 = bez limitu).
+`--frames` oznacza liczbę kompletów zdań, a nie pojedynczych zdań: przy domyślnych
+trzech typach jeden komplet to trzy ramki NMEA.
 
 Kolejność uruchamiania nie jest sztywna: można najpierw uruchomić symulator,
 a odbiornik później - symulator sam się połączy, gdy port zacznie nasłuchiwać.
 
-Na etapie 3 symulator wysyła porcje testowe w postaci
-`STAGE3 TEST FRAME 000001\r\n`. To celowo nie jest jeszcze zdanie NMEA, ale
-dane naprawdę przechodzą przez gniazdo TCP. Generator NMEA pojawi się w etapie 4.
+Symulator generuje prawdziwe zdania z sumą kontrolną, np.:
+
+```text
+$GPGGA,023015.25,5421.1200,N,01838.7960,E,1,09,0.9,100.0,M,40.0,M,,*60
+$SDDPT,12.40,0.00*60
+$SDDBT,40.7,f,12.40,M,6.8,F*3C
+```
+
+Pozycja przesuwa się o `latitude_step` i `longitude_step` na komplet, a głębokość
+chodzi między `depth_min_m` i `depth_max_m` i zawraca na granicy zakresu.
+Wszystkie zdania jednego kompletu opisują ten sam pomiar, więc można je potem
+porównać w normalizacji. Przed wysyłką symulator sprawdza sumę kontrolną każdego
+zdania - błąd generatora zatrzymuje pracę zamiast wysyłać błędne dane.
 
 ### 4. Podgląd bazy (terminal 3)
 
@@ -146,7 +159,17 @@ więc projekt działa po przeniesieniu w inne miejsce.
   "simulator": {
     "interval_ms": 1000,
     "connect_timeout_s": 3.0,
-    "reconnect_delay_s": 2.0
+    "reconnect_delay_s": 2.0,
+    "sentence_types": ["GGA", "DPT", "DBT"],
+    "start_latitude": 54.352,
+    "start_longitude": 18.6466,
+    "latitude_step": 0.00005,
+    "longitude_step": 0.00008,
+    "depth_start_m": 12.0,
+    "depth_min_m": 5.0,
+    "depth_max_m": 30.0,
+    "depth_step_m": 0.4,
+    "depth_offset_m": 0.0
   },
   "receiver": {
     "chunk_size": 4096,
@@ -174,8 +197,14 @@ WARNING nietypowe dane lub zdarzenia, ERROR błąd działania.
 - Symulator i odbiornik to dwa osobne procesy. Dane płyną wyłącznie przez
   rzeczywiste gniazdo TCP na `127.0.0.1`; nie ma wspólnych funkcji ani kolejek.
 - Odbiornik nie zakłada, że jedna porcja `recv` to jedno zdanie NMEA.
-  Na tym etapie tylko zlicza i pokazuje surowe porcje - ramkowanie powstanie
-  w etapie 5.
+  Przy szybkiej transmisji kilka zdań potrafi przyjść w jednym odczycie,
+  a przy wolnej jedno zdanie może się rozjechać na dwa. Na tym etapie odbiornik
+  tylko zlicza i pokazuje surowe porcje - ramkowanie powstanie w etapie 5.
+- Generator NMEA nie zna sieci, a symulator nie zna szczegółów formatu zdań.
+  Dzięki temu ten sam generator można podłączyć później do UDP albo portu COM.
+- Suma kontrolna liczy się z treści zdania między `$` i `*`. Symulator sprawdza
+  ją ponownie przed wysyłką, więc do odbiornika nie trafia zdanie z błędnym
+  checksumem.
 - Na Windows odbiornik używa `SO_EXCLUSIVEADDRUSE`, więc drugi proces nie może
   po cichu zająć tego samego portu. Próba kończy się czytelnym błędem.
 - Gdy wyjście jest przekierowane do pliku lub rury, panel odświeża się rzadziej

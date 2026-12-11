@@ -1,14 +1,15 @@
 """
 Module: config.py
-Version: 0.2.0
+Version: 0.3.0
 Description: Wspólny loader konfiguracji. Czyta config/settings.json, sprawdza
-poprawność wartości, w tym opcjonalnych sekcji simulator i receiver, oraz
-rozwiązuje ścieżki względne na katalog aplikacji.
+poprawność wartości, w tym opcjonalnych sekcji simulator (z parametrami
+generatora NMEA) i receiver, oraz rozwiązuje ścieżki względne na katalog aplikacji.
 """
 
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,11 @@ ALLOWED_PROTOCOLS = ("tcp", "udp")
 
 # Poziomy logowania akceptowane w settings.json (logging.level).
 ALLOWED_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+# Typy zdań NMEA, które symulator potrafi wygenerować. Lista jest powtórzona
+# względem nmea_generator.py celowo: walidator konfiguracji nie powinien
+# importować warstwy symulatora, a generator pozostaje samodzielny.
+ALLOWED_SENTENCE_TYPES = ("GGA", "DPT", "DBT")
 
 
 class SettingsError(Exception):
@@ -174,6 +180,26 @@ def _validate_simulator(section: Any, path: Path) -> None:
         section, "reconnect_delay_s", path, "simulator", minimum=0, allow_equal=True
     )
 
+    # Parametry generatora NMEA. Zakresy geograficzne są twarde, a głębokości
+    # muszą być nieujemne. Spójność depth_min/depth_max sprawdza dodatkowo
+    # GeneratorConfig, bo dopiero on zna wartości domyślne brakujących kluczy.
+    _check_sentence_types(section, path)
+    _check_number(
+        section, "start_latitude", path, "simulator", minimum=-90, maximum=90
+    )
+    _check_number(
+        section, "start_longitude", path, "simulator", minimum=-180, maximum=180
+    )
+    _check_number(section, "latitude_step", path, "simulator")
+    _check_number(section, "longitude_step", path, "simulator")
+    _check_number(section, "depth_start_m", path, "simulator", minimum=0)
+    _check_number(section, "depth_min_m", path, "simulator", minimum=0)
+    _check_number(section, "depth_max_m", path, "simulator", minimum=0)
+    _check_number(
+        section, "depth_step_m", path, "simulator", minimum=0, allow_equal=False
+    )
+    _check_number(section, "depth_offset_m", path, "simulator")
+
 
 def _validate_receiver(section: Any, path: Path) -> None:
     """Sprawdza opcjonalne ustawienia odbiornika.
@@ -220,36 +246,78 @@ def _check_integer(
         )
 
 
+def _check_sentence_types(section: dict[str, Any], path: Path) -> None:
+    """Sprawdza listę typów zdań wybranych do generowania.
+
+    Dozwolone są wyłącznie znane typy, bez duplikatów. Puste lista też jest
+    błędem - symulator nie miałby czego wysyłać.
+    """
+    if "sentence_types" not in section:
+        return
+
+    value = section["sentence_types"]
+    if not isinstance(value, list) or not value:
+        raise SettingsError(
+            f"{path}: simulator.sentence_types musi być niepustą listą"
+        )
+
+    normalized: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or item.upper() not in ALLOWED_SENTENCE_TYPES:
+            raise SettingsError(
+                f"{path}: simulator.sentence_types może zawierać tylko: "
+                f"{', '.join(ALLOWED_SENTENCE_TYPES)}"
+            )
+        normalized.append(item.upper())
+
+    if len(set(normalized)) != len(normalized):
+        raise SettingsError(
+            f"{path}: simulator.sentence_types nie może zawierać duplikatów"
+        )
+
+
 def _check_number(
     section: dict[str, Any],
     key: str,
     path: Path,
     section_name: str,
-    minimum: float,
-    allow_equal: bool,
+    minimum: float | None = None,
+    maximum: float | None = None,
+    allow_equal: bool = True,
 ) -> None:
     """Sprawdza, czy opcjonalny klucz liczbowy ma poprawną wartość.
 
     Wartość bool jest w Pythonie podtypem int, dlatego odrzucamy ją jawnie -
-    wpis "true" w polu liczbowym to zawsze pomyłka w konfiguracji.
-    Brak klucza jest poprawny: program użyje wtedy wartości domyślnej.
+    wpis "true" w polu liczbowym to zawsze pomyłka w konfiguracji. Odrzucamy
+    również NaN i nieskończoność, bo takie liczby rozsypują późniejsze
+    obliczenia i formatowanie. Brak klucza oznacza użycie wartości domyślnej.
     """
     if key not in section:
         return
 
     value = section[key]
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
         raise SettingsError(f"{path}: {section_name}.{key} musi być liczbą")
 
-    if allow_equal:
-        valid = value >= minimum
-    else:
-        valid = value > minimum
+    if minimum is not None:
+        if allow_equal:
+            valid = value >= minimum
+        else:
+            valid = value > minimum
 
-    if not valid:
-        operator = ">=" if allow_equal else ">"
+        if not valid:
+            operator = ">=" if allow_equal else ">"
+            raise SettingsError(
+                f"{path}: {section_name}.{key} musi być {operator} {minimum:g}"
+            )
+
+    if maximum is not None and value > maximum:
         raise SettingsError(
-            f"{path}: {section_name}.{key} musi być {operator} {minimum:g}"
+            f"{path}: {section_name}.{key} musi być <= {maximum:g}"
         )
 
 
