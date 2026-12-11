@@ -1,4 +1,6 @@
 ﻿# Pliki robocze repozytorium - zostają lokalnie, nie idą na GitHub
 /PLAN.md
 /AGENTS.md
-/.opencode
+
+# Konfiguracja OpenCode - lokalna, nie publikujemy
+/.opencode/
