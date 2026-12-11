@@ -346,6 +346,9 @@ WARNING nietypowe dane lub zdarzenia, ERROR błąd działania.
   parsowania, także te z błędną sumą kontrolną lub nieobsługiwanym typem.
   Tabela `measurements` zawiera tylko poprawne, znormalizowane pomiary
   i wskazuje na swoją surową ramkę przez `raw_message_id`.
+- Tabela `surveys` grupuje pomiary w nazwane sesje/mapy. Każdy pomiar wskazuje
+  swoją sesję przez `measurements.survey_id`; sesję ustala odbiornik przy
+  starcie (`--survey`, pytanie w terminalu albo nazwa z datą).
 - Kopia zapasowa korzysta z `sqlite3.Connection.backup`, a nie z kopiowania
   pliku. Dzięki temu kopia jest spójna także wtedy, gdy odbiornik właśnie
   zapisuje dane (również w trybie WAL).

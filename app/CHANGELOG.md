@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1] - 2026-12-11
+
+### Docs
+- `README.md` - dopisany opis tabeli `surveys` i powiązania przez `survey_id`.
+- `docs/nmea_reference.md` - informacja, że `survey_id` nie pochodzi ze zdania
+  NMEA, tylko z nazwy sesji nadanej przez odbiornik.
+
 ## [0.11.0] - 2026-12-11
 
 ### Added

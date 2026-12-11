@@ -266,6 +266,10 @@ Mapowanie na bazę (`storage/schema.sql`):
 | czas przypisanej pozycji | `position_measured_at` |
 | pełny tekst zdania | `raw_messages.raw_text` |
 
+Pole `survey_id` nie pochodzi ze zdania NMEA - nadaje je odbiornik przy starcie
+(nazwa sesji/mapy). Łączy pomiar z tabelą `surveys`, dzięki czemu można
+grupować punkty pod nazwą, np. „Zatoka_2026".
+
 Zdania `DPT`/`DBT` nie niosą czasu urządzenia, więc `measured_at` jest w nich
 `NULL`. Gdy odbiornik przypisze do głębokości ostatnią pozycję GPS (domyślnie
 nie starszą niż 5 s), wpisze jej czas do `position_measured_at` - dzięki temu
