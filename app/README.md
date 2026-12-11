@@ -8,6 +8,9 @@ warstwa bazy danych, rzeczywista transmisja TCP oraz generator zdań NMEA 0183
 (GGA, DPT, DBT) z prawdziwymi sumami kontrolnymi. Odbiornik na razie liczy
 bajty i pokazuje surowe porcje; ramkowanie i parser pojawią się w etapie 5.
 
+Ściągawka standardu NMEA (pola zdań, checksum, współrzędne, mapowanie na bazę)
+znajduje się w [`docs/nmea_reference.md`](docs/nmea_reference.md).
+
 ## Wymagania
 
 - Python 3.10 lub nowszy.
@@ -43,6 +46,8 @@ app/
 │   └── database_viewer.py
 ├── config/
 │   └── settings.json
+├── docs/
+│   └── nmea_reference.md  # ściągawka NMEA: GGA, DPT, DBT, checksum
 ├── data/               # baza SQLite + kopie zapasowe (poza repo)
 ├── logs/               # pliki logów (poza repo)
 ├── requirements.txt

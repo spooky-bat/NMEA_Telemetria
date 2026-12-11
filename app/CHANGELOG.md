@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.1] - 2026-12-11
+
+### Added
+- `docs/nmea_reference.md` - ściągawka standardu NMEA 0183 dla prototypu:
+  anatomia zdania, suma kontrolna z przykładem, format współrzędnych, tabela
+  talkerów, pola GGA, DPT i DBT, zasada "puste pole ≠ zero", mapa na kod
+  i schemat bazy oraz szybka diagnostyka zdania.
+- Odnośnik do ściągawki w `README.md`.
+
 ## [0.4.0] - 2026-12-11
 
 ### Added
