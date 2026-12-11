@@ -77,10 +77,26 @@ parsowania.
 | `raw_text` | TEXT | pełne zdanie NMEA bez kończącego CR LF |
 | `sentence_type` | TEXT | `GGA` / `DPT` / `DBT` / inny; `NULL` gdy nie dało się rozpoznać |
 | `checksum_ok` | INTEGER | `1` = poprawna, `0` = błędna, `NULL` = nie dało się sprawdzić |
-| `parse_status` | TEXT | wynik parsowania, patrz 4.6 |
+| `parse_status` | TEXT | wynik parsowania, patrz 4.7 |
 | `error_detail` | TEXT | opis błędu, gdy `parse_status != 'ok'`; inaczej `NULL` |
 
-### 4.3 Tabela `measurements` — znormalizowane pomiary
+### 4.3 Tabela `surveys` — sesje/mapy
+
+Grupuje pomiary pod nazwą, np. „Zatoka_2026". Jeden wiersz to jedna sesja,
+a pomiary wskazują ją przez `measurements.survey_id`.
+
+| Kolumna | Typ | Znaczenie |
+|---|---|---|
+| `id` | INTEGER | klucz główny, autoinkrementacja |
+| `name` | TEXT | nazwa sesji/mapy, **unikalna** |
+| `description` | TEXT | opcjonalny opis |
+| `created_at` | TEXT | czas utworzenia, ISO 8601 UTC |
+
+Nazwę ustala odbiornik przy starcie (`--survey`, pytanie w terminalu albo
+nazwa z datą). Powtórne użycie tej samej nazwy dopisuje pomiary do istniejącej
+sesji - nie powstaje duplikat.
+
+### 4.4 Tabela `measurements` — znormalizowane pomiary
 
 Tylko poprawne, obsługiwane zdania. Wspólny format niezależny od typu NMEA:
 głębokość zawsze w metrach, współrzędne w stopniach dziesiętnych.
@@ -96,6 +112,7 @@ głębokość zawsze w metrach, współrzędne w stopniach dziesiętnych.
 | `message_type` | TEXT | typ źródłowego zdania: `GGA`, `DPT` lub `DBT` |
 | `source` | TEXT | pochodzenie danych, domyślnie `tcp` (`storage.source`) |
 | `position_measured_at` | TEXT | czas GPS przypisanego do pomiaru głębokości; `NULL` gdy brak |
+| `survey_id` | INTEGER | klucz obcy do `surveys.id` (sesja/mapa), `ON DELETE SET NULL` |
 | `raw_message_id` | INTEGER | klucz obcy do `raw_messages.id`, `ON DELETE SET NULL` |
 
 Jak czytać rekordy:
@@ -109,7 +126,7 @@ Jak czytać rekordy:
   5 s (`storage.attach_position_max_age_s`, `0` wyłącza).
 - Brak danych to **`NULL`**, nigdy `0`. Zmierzone zero zostaje zerem.
 
-### 4.4 Tabela `schema_meta` — metadane schematu
+### 4.5 Tabela `schema_meta` — metadane schematu
 
 | Kolumna | Typ | Znaczenie |
 |---|---|---|
@@ -119,17 +136,19 @@ Jak czytać rekordy:
 Wiersz `schema_version = '1'` pozwala rozpoznać wersję struktury bez zaglądania
 do kodu.
 
-### 4.5 Indeksy
+### 4.6 Indeksy
 
 | Indeks | Tabela | Kolumna |
 |---|---|---|
 | `idx_measurements_received_at` | `measurements` | `received_at` |
 | `idx_measurements_message_type` | `measurements` | `message_type` |
+| `idx_measurements_survey_id` | `measurements` | `survey_id` |
 | `idx_raw_messages_received_at` | `raw_messages` | `received_at` |
 
-Pod typowe zapytania: „ostatnie pomiary”, „pomiary po typie”, „porządek czasu”.
+Pod typowe zapytania: „ostatnie pomiary”, „pomiary po typie”, „pomiary sesji”,
+„porządek czasu”.
 
-### 4.6 Statusy `raw_messages.parse_status`
+### 4.7 Statusy `raw_messages.parse_status`
 
 | Status | Znaczenie |
 |---|---|
@@ -138,10 +157,12 @@ Pod typowe zapytania: „ostatnie pomiary”, „pomiary po typie”, „porząd
 | `unsupported` | poprawne NMEA, ale typ spoza prototypu (np. `RMC`) |
 | `malformed` | błąd struktury lub niedozwolona wartość pola |
 
-### 4.7 Zasady zapisu
+### 4.8 Zasady zapisu
 
 - Ramka i pomiar powstają w **jednej transakcji**; pomiar wskazuje swoją ramkę
   przez `raw_message_id`.
+- Każdy pomiar wskazuje sesję przez `survey_id`; sesję tworzy lub odnajduje
+  odbiornik przy starcie na podstawie nazwy.
 - Odbiornik nie tworzy bazy po cichu. Brak pliku lub tabel kończy start
   czytelnym błędem i przypomnieniem o `init_database.py`.
 - Odbiornik używa jednego połączenia SQLite i zapisuje sekwencyjnie, więc
@@ -174,6 +195,13 @@ WHERE message_type = 'GGA'
   AND latitude IS NOT NULL
   AND longitude IS NOT NULL
 ORDER BY measured_at;
+
+-- Sesje/mapy z liczbą pomiarów
+SELECT s.id, s.name, s.created_at, COUNT(m.id) AS pomiary
+FROM surveys AS s
+LEFT JOIN measurements AS m ON m.survey_id = s.id
+GROUP BY s.id
+ORDER BY s.name;
 
 -- Statystyki do nagłówka wizualizera
 SELECT COUNT(*) AS pomiary,

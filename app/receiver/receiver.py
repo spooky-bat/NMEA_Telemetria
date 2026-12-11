@@ -1,11 +1,11 @@
 """
 Module: receiver.py
-Version: 0.4.0
+Version: 0.5.0
 Description: Samodzielny program odbiornika. Koordynuje serwer TCP, framer,
 parser, normalizator i zapis do SQLite, a na bieżąco pokazuje stan pracy
-i liczniki transmisji oraz przetwarzania. Nie tworzy żadnych danych samodzielnie
-- zapisuje tylko to, co przyszło z sieci, wraz z informacją, jak zostało
-zinterpretowane.
+i liczniki transmisji oraz przetwarzania. Przy starcie ustala nazwę sesji/mapy
+(survey) i przypisuje do niej wszystkie zapisane pomiary. Nie tworzy żadnych
+danych samodzielnie - zapisuje tylko to, co przyszło z sieci.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ from storage.database_writer import (  # noqa: E402
 from storage.storage_config import StorageConfig  # noqa: E402
 
 # Wersja prezentowana w panelu programu. Odpowiada wersji tego pliku.
-PROGRAM_VERSION = "v0.4.0"
+PROGRAM_VERSION = "v0.5.0"
 
 # Co ile sekund zapisujemy do logu podsumowanie liczników. Panel w terminalu
 # odświeża się znacznie częściej, ale plik nie powinien rosnąć bez potrzeby.
@@ -121,6 +121,7 @@ class ReceiverMetrics:
     stream_discarded_bytes: int = 0
     stream_oversized: int = 0
     storage_enabled: bool = False
+    survey_name: str = "-"
     raw_saved: int = 0
     measurements_saved: int = 0
     store_errors: int = 0
@@ -191,7 +192,43 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="SCIEZKA",
         help="Plik bazy SQLite; domyślnie database.path z config/settings.json",
     )
+    parser.add_argument(
+        "--survey",
+        metavar="NAZWA",
+        help=(
+            "Nazwa sesji/mapy, do której trafią pomiary. Bez tej flagi "
+            "odbiornik zapyta o nazwę w terminalu, a przy braku interakcji "
+            "użyje nazwy z datą i godziną."
+        ),
+    )
     return parser.parse_args(argv)
+
+
+def resolve_survey_name(argument: str | None) -> str:
+    """Ustala nazwę sesji/mapy przed startem zapisu.
+
+    Priorytet ma jawna flaga --survey. Bez niej pytamy w terminalu tylko wtedy,
+    gdy praca jest interaktywna; przy przekierowanym wyjściu lub w testach
+    generujemy nazwę z datą i godziną, żeby nie blokować programu. Dzięki temu
+    każdy pomiar ma sesję, a użytkownik nie musi nic wpisywać.
+    """
+    if argument is not None:
+        name = argument.strip()
+        if not name:
+            raise ValueError("--survey nie może być pustą nazwą")
+        return name
+
+    default_name = f"sesja_{datetime.now():%Y%m%d_%H%M%S}"
+    interactive = is_interactive() and sys.stdin is not None and sys.stdin.isatty()
+    if not interactive:
+        return default_name
+
+    try:
+        raw = input(f"Nazwa sesji/mapy [Enter = {default_name}]: ")
+    except EOFError:
+        return default_name
+
+    return raw.strip() or default_name
 
 
 def describe_reading(sentence_type: str, data: DecodedSentence) -> str:
@@ -382,6 +419,7 @@ def build_status_panel(
         ("STATUS", metrics.status),
         ("UPTIME", format_duration(uptime)),
         ("PROTOKOL", config.protocol),
+        ("SESJA", metrics.survey_name),
         ("NASLUCH", f"{host}:{port}"),
         ("KLIENT", metrics.peer),
         None,
@@ -438,11 +476,12 @@ def log_summary(logger, metrics: ReceiverMetrics) -> None:
     trwały, nawet gdy nikt nie patrzył na terminal.
     """
     logger.info(
-        "Podsumowanie: status=%s polaczenia=%d porcje=%d bajty=%d zdania=%d "
-        "(GGA=%d DPT=%d DBT=%d) zdania_s=%.2f bledy=%d [suma=%d pola=%d "
-        "nieznane=%d zle_zdania=%d] smieci=%d B zapis=%d pomiarow/%d ramek "
-        "bledy_zapisu=%d czas=%s",
+        "Podsumowanie: status=%s sesja=%s polaczenia=%d porcje=%d bajty=%d "
+        "zdania=%d (GGA=%d DPT=%d DBT=%d) zdania_s=%.2f bledy=%d [suma=%d "
+        "pola=%d nieznane=%d zle_zdania=%d] smieci=%d B zapis=%d pomiarow/%d "
+        "ramek bledy_zapisu=%d czas=%s",
         metrics.status,
+        metrics.survey_name,
         metrics.connections,
         metrics.chunks,
         metrics.bytes_received,
@@ -609,15 +648,29 @@ def main(argv: list[str] | None = None) -> int:
     stop = ShutdownFlag()
     install_shutdown_handlers(stop)
 
-    normalizer = Normalizer(
-        storage_config.source, storage_config.attach_position_max_age_s
-    )
+    # Najpierw otwieramy bazę, bo dopiero w niej powstaje sesja/mapa.
     writer = DatabaseWriter(database_path)
     try:
         writer.open()
     except StorageError as error:
         logger.error("%s", error)
         return 1
+
+    # Ustalamy nazwę sesji i tworzymy (lub odnajdujemy) jej wpis. Wszystkie
+    # pomiary tej sesji dostaną ten sam survey_id.
+    try:
+        survey_name = resolve_survey_name(arguments.survey)
+        survey_id = writer.create_or_get_survey(survey_name)
+    except (ValueError, StorageError) as error:
+        logger.error("Nie można ustalić sesji zapisu: %s", error)
+        writer.close()
+        return 1
+
+    normalizer = Normalizer(
+        storage_config.source,
+        storage_config.attach_position_max_age_s,
+        survey_id=survey_id,
+    )
 
     server = TcpServer(host, port, chunk_size=config.chunk_size)
     try:
@@ -646,8 +699,13 @@ def main(argv: list[str] | None = None) -> int:
                 else "wyłączone"
             ),
         )
+        logger.info(
+            "Sesja zapisu: '%s' (survey_id=%d). Pomiary trafią do tej sesji.",
+            survey_name,
+            survey_id,
+        )
 
-        metrics = ReceiverMetrics(storage_enabled=True)
+        metrics = ReceiverMetrics(storage_enabled=True, survey_name=survey_name)
 
         # W prawdziwym terminalu panel może migać co pół sekundy. Przy wyjściu
         # przekierowanym do pliku lub rury zwalniamy tempo, żeby nie produkować

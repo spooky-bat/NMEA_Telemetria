@@ -1,9 +1,10 @@
 """
 Module: records.py
-Version: 0.1.0
+Version: 0.2.0
 Description: Wspólny kontrakt danych między normalizatorem (odbiornik)
 a zapisem do bazy (storage). Rekordy są już gotowe do zapisu: czasy w ISO 8601
 UTC, puste wartości jako None. Dzięki temu warstwy nie muszą się importować.
+Rekord pomiaru niesie opcjonalny survey_id (sesja/mapa).
 """
 
 from __future__ import annotations
@@ -53,3 +54,4 @@ class MeasurementRecord:
     message_type: str
     source: str
     position_measured_at: str | None = None
+    survey_id: int | None = None

@@ -26,6 +26,10 @@ siedzisz w `app/`, to `tools/dane.csv` znaczy `app/tools/dane.csv`.
 
 Katalogi `data/` i `logs/` są poza repozytorium - to dane robocze.
 
+Nazwa mapy/sesji nie jest osobnym plikiem - siedzi w bazie w tabeli `surveys`.
+Ustalasz ją przy starcie odbiornika (`--survey`), a wszystkie pomiary tej sesji
+dostają ten sam `survey_id`.
+
 ---
 
 ## 2. Plik CSV z danymi wejściowymi
@@ -93,11 +97,12 @@ Każdy punkt CSV daje komplet trzech zdań. Bez `--output` wynik leci na ekran
 ### Krok 3 - uruchom odbiornik (terminal 1)
 
 ```bash
-python receiver/receiver.py
+python receiver/receiver.py --survey "Moja_mapa"
 ```
 
 Odbiornik nasłuchuje na `127.0.0.1:5000` (z konfiguracji) i zapisuje do bazy.
-Zostaw go włączonego.
+Wszystkie pomiary tej sesji trafią do wskazanej mapy. Bez `--survey` program
+zapyta o nazwę (Enter = nazwa z datą). Zostaw go włączonego.
 
 ### Krok 4 - uruchom symulator z plikiem zdań (terminal 2)
 
@@ -159,6 +164,7 @@ Różnica: pomijasz krok z `csv_to_nmea.py` i nie podajesz `--data-file`.
 | `--host ADRES` | adres nasłuchu (domyślnie z konfiguracji) |
 | `--port PORT` | port nasłuchu (domyślnie z konfiguracji) |
 | `--database SCIEZKA` | inny plik bazy do zapisu |
+| `--survey NAZWA` | nazwa sesji/mapy dla pomiarów; brak = pytanie lub nazwa z datą |
 
 ### `simulator/simulator.py`
 
@@ -222,7 +228,7 @@ Różnica: pomijasz krok z `csv_to_nmea.py` i nie podajesz `--data-file`.
 2. Wrzuć CSV do `app/tools/maps/` (np. `moja_mapa.csv`).
 3. `python tools/csv_to_nmea.py --list` - sprawdź, czy mapa jest na liście.
 4. `python tools/csv_to_nmea.py --output tools/sentencje.txt` - wybierz numer mapy.
-5. `python receiver/receiver.py` (terminal 1)
+5. `python receiver/receiver.py --survey "Moja_mapa"` (terminal 1)
 6. `python simulator/simulator.py --data-file tools/sentencje.txt --frames 5` (terminal 2)
 7. `python tools/database_viewer.py --interval 2` (terminal 3)
 8. `python storage/backup_database.py --keep 5` (kiedy chcesz kopię)

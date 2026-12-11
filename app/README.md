@@ -112,6 +112,22 @@ python receiver/receiver.py --host 0.0.0.0
 python receiver/receiver.py --database data/test.db
 ```
 
+#### Sesje/mapy (`--survey`)
+
+Przy starcie odbiornik ustala nazwę sesji, do której trafią wszystkie pomiary
+danego uruchomienia:
+
+- `--survey "Zatoka_2026"` - jawna nazwa,
+- brak flagi w terminalu - program zapyta o nazwę (Enter = nazwa z datą),
+- brak interakcji (np. testy) - automatyczna nazwa `sesja_YYYYMMDD_HHMMSS`.
+
+Ta sama nazwa użyta ponownie dopisuje pomiary do istniejącej sesji, więc nie
+powstają duplikaty. Panel pokazuje `SESJA`.
+
+```bash
+python receiver/receiver.py --survey "Zatoka_2026"
+```
+
 Baza musi istnieć i mieć schemat - odbiornik nie tworzy go po cichu. Jeśli
 pliku brakuje, program kończy się czytelnym błędem i przypomina o uruchomieniu
 `init_database.py`. Opcja `--database` jest przydatna w testach, żeby nie
@@ -200,9 +216,10 @@ python tools/database_viewer.py --interval 3
 ```
 
 Program pokazuje liczbę pomiarów i surowych ramek, rozkład typów
-(GGA/DPT/DBT), statusy parsowania, czas ostatniego zapisu, ostatnie rekordy
-oraz ostatnie błędy z opisem przyczyny. Parametry: `--limit N` (ile ostatnich
-pomiarów), `--database SCIEZKA`, `--interval SEK`.
+(GGA/DPT/DBT), sesje/mapy z liczbą pomiarów, statusy parsowania, czas ostatniego
+zapisu, ostatnie rekordy (z kolumną `sesja`) oraz ostatnie błędy z opisem
+przyczyny. Parametry: `--limit N` (ile ostatnich pomiarów), `--database
+SCIEZKA`, `--interval SEK`.
 
 ### 5. Własne dane z CSV (konwerter NMEA)
 

@@ -1,10 +1,11 @@
 """
 Module: normalizer.py
-Version: 0.1.0
+Version: 0.2.0
 Description: Zamienia zdekodowane zdania NMEA na wspólny rekord pomiaru:
 głębokość zawsze w metrach, współrzędne w stopniach dziesiętnych, czasy
 w ISO 8601 UTC. Puste dane zostają None. Opcjonalnie przypisuje ostatnią
 znaną pozycję GPS do pomiaru głębokości, zapisując czas obu pomiarów.
+Przypisuje też pomiar do sesji/mapy (survey_id).
 """
 
 from __future__ import annotations
@@ -148,11 +149,13 @@ class Normalizer:
         self,
         source: str,
         attach_position_max_age_s: float = 0.0,
+        survey_id: int | None = None,
     ) -> None:
         if not source.strip():
             raise ValueError("source nie może być pusty")
 
         self._source = source
+        self._survey_id = survey_id
         self._tracker = PositionTracker(attach_position_max_age_s)
 
     @property
@@ -219,6 +222,7 @@ class Normalizer:
             message_type="GGA",
             source=self._source,
             position_measured_at=None,
+            survey_id=self._survey_id,
         )
 
     def _normalize_depth(
@@ -246,6 +250,7 @@ class Normalizer:
             message_type=sentence_type,
             source=self._source,
             position_measured_at=position_measured_at,
+            survey_id=self._survey_id,
         )
 
 

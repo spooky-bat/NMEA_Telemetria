@@ -1,21 +1,30 @@
 """
 Module: database_writer.py
-Version: 0.1.0
+Version: 0.2.0
 Description: Zapis surowych ramek NMEA i znormalizowanych pomiarów do SQLite.
 Wykonuje wyłącznie operacje na bazie: nie parsuje zdań i nie zna gniazd.
 Każdy zapis idzie w jednej transakcji, więc ramka i pomiar są spójne.
+Potrafi też tworzyć i odnajdywać sesje/mapy (tabela surveys).
 """
 
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 from common.records import MeasurementRecord, RawMessageRecord
 
 # Tabele, bez których zapis nie ma sensu. Ich brak oznacza, że baza nie została
 # zainicjalizowana przez init_database.py.
-REQUIRED_TABLES = ("raw_messages", "measurements")
+REQUIRED_TABLES = ("raw_messages", "measurements", "surveys")
+
+# Wstawienie nowej sesji/mapy. Nazwa jest unikalna, więc powtórne użycie tej
+# samej nazwy dopisuje pomiary do istniejącej sesji (obsługuje create_or_get).
+INSERT_SURVEY_SQL = """
+    INSERT INTO surveys (name, description, created_at)
+    VALUES (?, ?, ?)
+"""
 
 INSERT_RAW_SQL = """
     INSERT INTO raw_messages (
@@ -27,8 +36,8 @@ INSERT_RAW_SQL = """
 INSERT_MEASUREMENT_SQL = """
     INSERT INTO measurements (
         received_at, measured_at, latitude, longitude, depth_m,
-        message_type, source, position_measured_at, raw_message_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        message_type, source, position_measured_at, survey_id, raw_message_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -116,6 +125,40 @@ class DatabaseWriter:
             finally:
                 self._connection = None
 
+    def create_or_get_survey(
+        self,
+        name: str,
+        description: str | None = None,
+    ) -> int:
+        """Zwraca id sesji o podanej nazwie, tworząc ją, gdy jeszcze nie istnieje.
+
+        Nazwa jest unikalna w tabeli. Dzięki temu ponowne uruchomienie z tą
+        samą nazwą dopisuje pomiary do istniejącej sesji, zamiast tworzyć
+        duplikat. Pustej nazwy nie przyjmujemy - sesja bez nazwy nie ma sensu.
+        """
+        cleaned = name.strip()
+        if not cleaned:
+            raise ValueError("Nazwa sesji nie może być pusta")
+
+        connection = self._require_open()
+        try:
+            with connection:
+                row = connection.execute(
+                    "SELECT id FROM surveys WHERE name = ?", (cleaned,)
+                ).fetchone()
+                if row is not None:
+                    return int(row[0])
+
+                cursor = connection.execute(
+                    INSERT_SURVEY_SQL,
+                    (cleaned, description, _utc_now_iso()),
+                )
+                return int(cursor.lastrowid)
+        except sqlite3.Error as error:
+            raise StorageError(
+                f"Nie można utworzyć sesji '{cleaned}' w {self._path}: {error}"
+            ) from error
+
     def save(
         self,
         raw: RawMessageRecord,
@@ -158,6 +201,7 @@ class DatabaseWriter:
                         measurement.message_type,
                         measurement.source,
                         measurement.position_measured_at,
+                        measurement.survey_id,
                         raw_id,
                     ),
                 )
@@ -197,6 +241,15 @@ class DatabaseWriter:
         ).fetchall()
         existing = {row[0] for row in rows}
         return [name for name in REQUIRED_TABLES if name not in existing]
+
+
+def _utc_now_iso() -> str:
+    """Zwraca bieżący czas UTC w ISO 8601, spójny z zapisem pomiarów."""
+    return (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
 
 
 def _checksum_value(checksum_ok: bool | None) -> int | None:

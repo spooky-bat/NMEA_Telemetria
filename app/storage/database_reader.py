@@ -1,8 +1,9 @@
 """
 Module: database_reader.py
-Version: 0.2.0
+Version: 0.3.0
 Description: Funkcje odczytu danych z bazy SQLite. Moduł nie zna sieci, nie
 parsuje NMEA i nie odpowiada za wygląd interfejsu - dostarcza tylko dane.
+Odczyty pomiarów dociągają nazwę sesji/mapy z tabeli surveys.
 """
 
 from __future__ import annotations
@@ -82,10 +83,28 @@ def fetch_latest_measurements(
     if not table_exists(connection, "measurements"):
         return []
 
+    # Starsza baza może nie mieć jeszcze surveys. Wtedy zwracamy survey_name
+    # jako NULL, żeby podgląd działał przed uruchomieniem migracji.
+    if table_exists(connection, "surveys"):
+        rows = connection.execute(
+            """
+            SELECT m.id, m.received_at, m.measured_at, m.latitude, m.longitude,
+                   m.depth_m, m.message_type, m.source, m.position_measured_at,
+                   m.survey_id, s.name AS survey_name
+            FROM measurements AS m
+            LEFT JOIN surveys AS s ON s.id = m.survey_id
+            ORDER BY m.id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     rows = connection.execute(
         """
         SELECT id, received_at, measured_at, latitude, longitude, depth_m,
-               message_type, source, position_measured_at
+               message_type, source, position_measured_at,
+               NULL AS survey_id, NULL AS survey_name
         FROM measurements
         ORDER BY id DESC
         LIMIT ?
@@ -110,10 +129,27 @@ def fetch_measurements_between(
     if not table_exists(connection, "measurements"):
         return []
 
+    if table_exists(connection, "surveys"):
+        rows = connection.execute(
+            """
+            SELECT m.id, m.received_at, m.measured_at, m.latitude, m.longitude,
+                   m.depth_m, m.message_type, m.source, m.position_measured_at,
+                   m.survey_id, s.name AS survey_name
+            FROM measurements AS m
+            LEFT JOIN surveys AS s ON s.id = m.survey_id
+            WHERE m.received_at BETWEEN ? AND ?
+            ORDER BY m.received_at ASC
+            LIMIT ?
+            """,
+            (start_iso, end_iso, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     rows = connection.execute(
         """
         SELECT id, received_at, measured_at, latitude, longitude, depth_m,
-               message_type, source, position_measured_at
+               message_type, source, position_measured_at,
+               NULL AS survey_id, NULL AS survey_name
         FROM measurements
         WHERE received_at BETWEEN ? AND ?
         ORDER BY received_at ASC
@@ -163,6 +199,27 @@ def fetch_type_counts(connection: sqlite3.Connection) -> dict[str, int]:
     return {row[0]: row[1] for row in rows}
 
 
+def fetch_survey_counts(connection: sqlite3.Connection) -> dict[str, int]:
+    """Zlicza pomiary w każdej sesji/mapie.
+
+    Zwraca słownik nazwa -> liczba pomiarów. Sesje bez pomiarów też się pojawią
+    (z zerem), bo LEFT JOIN zachowuje wiersze z surveys.
+    """
+    if not table_exists(connection, "surveys"):
+        return {}
+
+    rows = connection.execute(
+        """
+        SELECT s.name, COUNT(m.id)
+        FROM surveys AS s
+        LEFT JOIN measurements AS m ON m.survey_id = s.id
+        GROUP BY s.id
+        ORDER BY s.name
+        """
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
 def fetch_recent_raw_errors(
     connection: sqlite3.Connection, limit: int = 5
 ) -> list[dict[str, Any]]:
@@ -201,6 +258,8 @@ def get_diagnostics(connection: sqlite3.Connection) -> dict[str, Any]:
         "initialized": initialized,
         "measurements": count_rows(connection, "measurements"),
         "raw_messages": count_rows(connection, "raw_messages"),
+        "surveys": count_rows(connection, "surveys"),
+        "survey_counts": fetch_survey_counts(connection),
         "last_received_at": fetch_last_received_at(connection),
         "raw_status": fetch_raw_status_counts(connection),
         "types": fetch_type_counts(connection),

@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.11.0] - 2026-12-11
+
+### Added
+- Tabela `surveys` (sesje/mapy): `name` unikalna, `description`, `created_at`.
+- Kolumna `measurements.survey_id` (klucz obcy do `surveys`, `ON DELETE SET
+  NULL`) oraz indeks `idx_measurements_survey_id`.
+- `receiver/receiver.py` 0.5.0 - flaga `--survey NAZWA`: przy starcie ustala
+  nazwę sesji (jawna flaga, pytanie w terminalu albo nazwa z datą), tworzy lub
+  odnajduje wpis w `surveys` i przypisuje wszystkie pomiary do tej sesji.
+  Panel pokazuje `SESJA`, log zawiera nazwę sesji.
+- `storage/init_database.py` 0.2.0 - migracja starszych baz: tworzy `surveys`
+  i dokłada `survey_id`, nie ruszając danych; raport pokazuje liczbę sesji.
+- `storage/database_writer.py` 0.2.0 - `create_or_get_survey()`, zapis
+  `survey_id` przy pomiarze, wymagana tabela `surveys`.
+- `storage/database_reader.py` 0.3.0 - odczyty dociągają `survey_name`,
+  `fetch_survey_counts()` i liczniki sesji w diagnostyce.
+- `tools/database_viewer.py` 0.3.0 - kolumna `sesja` i wiersz `Sesje (mapy)`.
+
+### Changed
+- `common/records.py` 0.2.0 i `receiver/normalizer.py` 0.2.0 - rekord pomiaru
+  niesie opcjonalny `survey_id`.
+- `storage/schema.sql` 0.2.0 - nowa tabela i kolumna.
+
 ## [0.10.0] - 2026-12-11
 
 ### Added

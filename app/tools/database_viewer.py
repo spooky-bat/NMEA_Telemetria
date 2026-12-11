@@ -1,10 +1,10 @@
 """
 Module: database_viewer.py
-Version: 0.2.0
+Version: 0.3.0
 Description: Samodzielne narzędzie diagnostyczne do podglądu zawartości bazy
 w terminalu. Pokazuje liczniki pomiarów i ramek, rozkład typów i statusów,
-ostatni zapis, ostatnie rekordy oraz ostatnie błędy parsowania. Nie zapisuje
-nic do bazy i nie zna sieci.
+sesje/mapy, ostatni zapis, ostatnie rekordy oraz ostatnie błędy parsowania.
+Nie zapisuje nic do bazy i nie zna sieci.
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ COLUMNS: tuple[tuple[str, int, str], ...] = (
     ("szer. geogr.", 13, ">"),
     ("dl. geogr.", 13, ">"),
     ("źródło", 10, "<"),
+    ("sesja", 16, "<"),
 )
 
 
@@ -121,6 +122,7 @@ def build_measurement_rows(measurements: list[dict[str, Any]]) -> list[str]:
                     f"{format_number(record['latitude'], '.6f'):>13}",
                     f"{format_number(record['longitude'], '.6f'):>13}",
                     f"{(record['source'] or '-'):<10}",
+                    f"{(record.get('survey_name') or '-'):<16}",
                 )
             )
         )
@@ -186,11 +188,17 @@ def build_report(
         for sentence_type, count in sorted(diagnostics["types"].items())
     ) or "-"
 
+    surveys_text = ", ".join(
+        f"{name}={count}"
+        for name, count in diagnostics.get("survey_counts", {}).items()
+    ) or "-"
+
     summary = [
         f" Pomiary: {diagnostics['measurements']:<8} "
         f"Surowe ramki: {diagnostics['raw_messages']:<8} "
         f"Status ramek: {status_text}",
         f" Typy pomiarów: {types_text}",
+        f" Sesje (mapy): {surveys_text}",
         f" Ostatni zapis: {diagnostics['last_received_at'] or '-'}",
     ]
 

@@ -1,9 +1,10 @@
 """
 Module: init_database.py
-Version: 0.1.0
+Version: 0.2.0
 Description: Samodzielny program przygotowujący plik bazy SQLite. Tworzy tabele
-i indeksy z schema.sql, sprawdza zgodność istniejącej struktury i nigdy nie
-usuwa zapisanych pomiarów.
+i indeksy z schema.sql, dokłada brakujące elementy (migracja tabeli surveys
+i kolumny survey_id), sprawdza zgodność istniejącej struktury i nigdy nie usuwa
+zapisanych pomiarów.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from common.logging_setup import setup_logging, use_utf8_output  # noqa: E402
 # istniejąca baza odpowiada aktualnemu schema.sql. Sprawdzamy nazwy kolumn,
 # a nie typy, bo SQLite jest elastyczny typowo i typ nie gwarantuje poprawności.
 EXPECTED_COLUMNS: dict[str, tuple[str, ...]] = {
+    "surveys": ("id", "name", "description", "created_at"),
     "measurements": (
         "id",
         "received_at",
@@ -44,6 +46,7 @@ EXPECTED_COLUMNS: dict[str, tuple[str, ...]] = {
         "message_type",
         "source",
         "position_measured_at",
+        "survey_id",
         "raw_message_id",
     ),
     "raw_messages": (
@@ -126,6 +129,42 @@ def fetch_table_columns(connection: sqlite3.Connection, table_name: str) -> list
     return [row[1] for row in rows]
 
 
+# Kopia definicji tabeli surveys z schema.sql. Potrzebna w migracji, bo przy
+# starszej bazie musimy najpierw utworzyć surveys, zanim dołożymy kolumnę
+# survey_id z kluczem obcym. Trzymaj ten DDL w zgodzie z schema.sql.
+SURVEYS_TABLE_SQL = """
+    CREATE TABLE IF NOT EXISTS surveys (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT    NOT NULL UNIQUE,
+        description TEXT,
+        created_at  TEXT    NOT NULL
+    )
+"""
+
+
+def migrate_survey_structure(connection: sqlite3.Connection) -> bool:
+    """Dokłada tabelę surveys i kolumnę survey_id w starszych bazach.
+
+    Nowa baza dostaje wszystko z schema.sql. Istniejąca baza sprzed etapu
+    surveys wymaga migracji: najpierw tabela surveys, potem kolumna w
+    measurements z kluczem obcym. Zwraca True, gdy kolumna została dodana,
+    żeby raport mógł pokazać, że wykonano migrację. Dane nie są ruszane.
+    """
+    connection.execute(SURVEYS_TABLE_SQL)
+
+    columns = fetch_table_columns(connection, "measurements")
+    added_column = False
+    if columns and "survey_id" not in columns:
+        connection.execute(
+            "ALTER TABLE measurements ADD COLUMN survey_id INTEGER "
+            "REFERENCES surveys (id) ON DELETE SET NULL"
+        )
+        added_column = True
+
+    connection.commit()
+    return added_column
+
+
 def verify_structure(connection: sqlite3.Connection) -> list[str]:
     """Porównuje istniejące tabele z oczekiwanym schematem.
 
@@ -154,7 +193,7 @@ def verify_structure(connection: sqlite3.Connection) -> list[str]:
 def collect_counts(connection: sqlite3.Connection) -> dict[str, int]:
     """Zlicza rekordy w tabelach danych, żeby pokazać stan bazy po inicjalizacji."""
     counts: dict[str, int] = {}
-    for table_name in ("measurements", "raw_messages"):
+    for table_name in ("surveys", "measurements", "raw_messages"):
         try:
             counts[table_name] = connection.execute(
                 f'SELECT COUNT(*) FROM "{table_name}"'
@@ -204,6 +243,11 @@ def main(argv: list[str] | None = None) -> int:
             # tabele utworzone teraz od tych, które były już wcześniej.
             tables_before = fetch_existing_tables(connection)
 
+            # Migracja musi wyprzedzać apply_schema: schema.sql tworzy indeks
+            # na measurements.survey_id, a w starej bazie ta kolumna jeszcze
+            # nie istnieje. Migracja dokłada ją przed wykonaniem indeksów.
+            migrated = migrate_survey_structure(connection)
+
             apply_schema(connection, schema_path)
 
             tables_after = fetch_existing_tables(connection)
@@ -222,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f" Plik istniał wcześniej: {'tak' if existed_before else 'nie'}")
     print(f" Tabele utworzone:     {', '.join(created) if created else '-'}")
     print(f" Tabele już istniały:  {', '.join(existing) if existing else '-'}")
+    print(f" Migracja survey_id:   {'dodano kolumnę' if migrated else 'bez zmian'}")
+    print(f" Rekordy surveys:      {counts['surveys']}")
     print(f" Rekordy measurements: {counts['measurements']}")
     print(f" Rekordy raw_messages: {counts['raw_messages']}")
     print("=" * 58)
@@ -236,7 +282,8 @@ def main(argv: list[str] | None = None) -> int:
     print(" STRUKTURA: OK")
     print("=" * 58)
     logger.info(
-        "Baza gotowa (pomiary: %d, surowe ramki: %d)",
+        "Baza gotowa (surveys: %d, pomiary: %d, surowe ramki: %d)",
+        counts["surveys"],
         counts["measurements"],
         counts["raw_messages"],
     )
