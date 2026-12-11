@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.8.0] - 2026-12-11
+
+### Added
+- `tools/csv_to_nmea.py` - konwerter pliku CSV (`latitude,longitude,depth_m`)
+  na zdania NMEA 0183: GGA (pozycja), DPT i DBT (głębokość). Każde zdanie ma
+  prawdziwą sumę kontrolną i kończy się CR LF, gotowe do wysłania przez
+  symulator. Obsługuje `--csv`, `--no-header`, `--output`; zły wiersz jest
+  pomijany z ostrzeżeniem, brak pliku kończy się czytelnym błędem.
+- `tools/rzeczywista_mapa.csv` - referencyjny plik CSV z pięcioma punktami
+  (54.3520 N, 18.6466 E) i głębokością 12.4-13.5 m, wejście do konwertera.
+
 ## [0.7.1] - 2026-12-11
 
 ### Added

@@ -47,7 +47,9 @@ app/
 │   ├── storage_config.py
 │   └── backup_database.py
 ├── tools/
-│   └── database_viewer.py
+│   ├── database_viewer.py
+│   ├── csv_to_nmea.py       # CSV -> zdania NMEA (GGA/DPT/DBT)
+│   └── rzeczywista_mapa.csv # referencyjny plik CSV do konwertera
 ├── config/
 │   └── settings.json
 ├── docs/
@@ -182,7 +184,24 @@ Program pokazuje liczbę pomiarów i surowych ramek, rozkład typów
 oraz ostatnie błędy z opisem przyczyny. Parametry: `--limit N` (ile ostatnich
 pomiarów), `--database SCIEZKA`, `--interval SEK`.
 
-### 5. Kopia zapasowa (terminal 4)
+### 5. Własne dane z CSV (konwerter NMEA)
+
+Zamiast generować trasę w symulatorze, można podać własny plik CSV
+z punktami pomiarowymi i zamienić go na zdania NMEA:
+
+```bash
+python tools/csv_to_nmea.py --csv tools/rzeczywista_mapa.csv --output sentencje.txt
+```
+
+Plik CSV ma trzy kolumny: `latitude,longitude,depth_m` (stopnie dziesiętne
+i głębokość w metrach). Pierwsza linia to nagłówek; przy pliku bez nagłówka
+dodaj `--no-header`. Konwerter tworzy dla każdego punktu komplet GGA + DPT +
+DBT z prawdziwą sumą kontrolną. Zły wiersz jest pomijany z ostrzeżeniem,
+brak pliku kończy się czytelnym błędem. Wynik (`--output` lub stdout) to
+gotowe zdania NMEA z końcówkami CR LF, które można wysłać przez symulator.
+Wzorcowy plik: `tools/rzeczywista_mapa.csv` (5 punktów w okolicy 54.3520 N).
+
+### 6. Kopia zapasowa (terminal 4)
 
 ```bash
 python storage/backup_database.py
