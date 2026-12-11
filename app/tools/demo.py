@@ -1,13 +1,15 @@
 """
 Module: demo.py
-Version: 0.1.0
+Version: 0.4.0
 Description: Terminalowy wrapper na cały system NMEA. W jednym oknie prowadzi
-użytkownika przez proces: wybór mapy CSV, konwersja na zdania NMEA, wysyłka
-przez symulator, odbiór i zapis w odbiorniku, na końcu podgląd bazy.
+użytkownika przez proces: wybór mapy CSV, nadanie nazwy pomiaru/sesji,
+konwersja na zdania NMEA, wysyłka przez symulator, odbiór i zapis w odbiorniku,
+na końcu podgląd bazy.
 
 Wrapper NIE duplikuje logiki: uruchamia istniejące programy (receiver i
 simulator) jako osobne procesy połączone prawdziwym TCP. Sender i receiver
-działają w tle, a ich stan pokazujemy w dwóch sekcjach na jednym ekranie.
+działają w tle, a ich stan oraz stale odświeżaną tabelę bazy pokazujemy na
+jednym ekranie.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import argparse
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -35,8 +38,10 @@ from common.config import (  # noqa: E402
     resolve_path,
 )
 from common.logging_setup import use_utf8_output  # noqa: E402
+from common.terminal import is_interactive  # noqa: E402
 from storage.database_reader import (  # noqa: E402
     DatabaseNotFoundError,
+    fetch_latest_measurements,
     get_diagnostics,
     open_connection,
 )
@@ -46,19 +51,46 @@ from tools.csv_to_nmea import (  # noqa: E402
     load_csv_rows,
     process_row,
 )
-from tools.database_viewer import build_report  # noqa: E402
+from tools.database_viewer import (  # noqa: E402
+    build_measurement_rows,
+    build_report,
+    build_table_header,
+)
 
 # Wersja prezentowana w nagłówku. Odpowiada wersji tego pliku.
-PROGRAM_VERSION = "v0.1.0"
+PROGRAM_VERSION = "v0.4.0"
 
 # Co ile sekund odświeżamy obraz w trakcie wysyłki.
 REFRESH_INTERVAL_S = 0.5
+
+# Ile ostatnich pomiarów pokazać na żywo w tabeli na dole ekranu.
+LIVE_LIMIT = 8
 
 # Ile ostatnich pomiarów pokazać w końcowym podglądzie bazy.
 PREVIEW_LIMIT = 10
 
 # Ile czekamy, aż odbiornik zacznie nasłuchiwać na porcie.
 STARTUP_TIMEOUT_S = 10.0
+
+
+def clear_screen() -> None:
+    """Czyści terminal sekwencją ANSI, jak w podglądzie bazy.
+
+    Dzięki temu każdy krok demonstracji zaczyna się od czystego ekranu,
+    zamiast dopisywać się pod poprzednim krokiem.
+    """
+    print("\033[2J\033[H", end="")
+
+
+def print_step_header(number: int, title: str) -> None:
+    """Rysuje wspólny nagłówek kroku, np. KROK 1: WYBÓR MAPY.
+
+    Jeden format dla wszystkich kroków sprawia, że użytkownik od razu widzi,
+    w którym miejscu procesu jest.
+    """
+    print("=" * 78)
+    print(f" KROK {number}: {title}")
+    print("=" * 78)
 
 
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
@@ -98,9 +130,9 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--interval",
         type=float,
-        default=0.2,
+        default=1.0,
         metavar="SEK",
-        help="Odstęp między punktami w sekundach (domyślnie 0.2).",
+        help="Odstęp między punktami w sekundach (domyślnie 1.0).",
     )
     parser.add_argument(
         "--port",
@@ -185,6 +217,36 @@ def survey_name_from_map(csv_path: Path) -> str:
     return csv_path.stem or f"sesja_{datetime.now():%Y%m%d_%H%M%S}"
 
 
+def resolve_survey_name(csv_path: Path, argument: str | None) -> str:
+    """Ustala nazwę pomiaru/sesji: flaga --survey albo pytanie w terminalu.
+
+    To osobny, widoczny krok demonstracji - nazwa trafia do tabeli surveys
+    i wszystkie pomiary tej sesji dostają ten sam survey_id. Gdy flaga jest
+    podana, nie pytamy. W trybie nieinteraktywnym (testy, przekierowanie)
+    używamy nazwy pliku CSV, żeby nie blokować programu.
+    """
+    if argument is not None:
+        name = argument.strip()
+        if not name:
+            raise ValueError("--survey nie może być pustą nazwą")
+        print(f" Nazwa pomiaru: '{name}' (z flagi --survey)")
+        return name
+
+    default_name = survey_name_from_map(csv_path)
+    interactive = is_interactive() and sys.stdin is not None and sys.stdin.isatty()
+    if not interactive:
+        print(f" Nazwa pomiaru: '{default_name}' (domyślnie z nazwy pliku)")
+        return default_name
+
+    print(f" Mapa: {csv_path.name}")
+    try:
+        raw = input(f" Nazwa pomiaru [Enter = {default_name}]: ")
+    except EOFError:
+        return default_name
+
+    return raw.strip() or default_name
+
+
 def summarize_errors(diagnostics: dict) -> int:
     """Sumuje ramki, których status parsowania nie jest 'ok'."""
     return sum(
@@ -202,6 +264,24 @@ def format_type_counts(diagnostics: dict) -> str:
     return ", ".join(f"{name}={types[name]}" for name in sorted(types))
 
 
+def fetch_last_raw(connection) -> dict | None:
+    """Zwraca ostatnią surową ramkę z bazy albo None, gdy nic jeszcze nie ma.
+
+    Dzięki temu w sekcji RECEIVER widać dokładnie to zdanie, które właśnie
+    doszło - to najlepszy dowód, że transmisja naprawdę trwa.
+    """
+    if connection is None:
+        return None
+    try:
+        row = connection.execute(
+            "SELECT received_at, raw_text, parse_status "
+            "FROM raw_messages ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    return dict(row) if row is not None else None
+
+
 def render_screen(
     phase: str,
     csv_path: Path,
@@ -213,19 +293,28 @@ def render_screen(
     diagnostics: dict | None,
     sender_running: bool,
     receiver_running: bool,
+    measurements: list[dict] | None = None,
+    last_raw: dict | None = None,
 ) -> None:
-    """Rysuje pojedynczy obraz: fazę, sekcję SENDER i sekcję RECEIVER.
+    """Rysuje pojedynczy obraz: fazę, SENDER, RECEIVER i tabelę bazy na żywo.
 
     Funkcja tylko składa tekst z realnych liczników odczytanych z bazy.
     Nie symuluje ruchu - gdy nie ma danych, pokazuje zera i myślniki.
+    Tabela na dole odświeża się razem z ekranem, więc widać, jak dochodzą
+    kolejne pomiary.
     """
     diagnostics = diagnostics or {}
-    measurements = diagnostics.get("measurements", 0)
+    measurements = measurements or []
+    measurement_count = diagnostics.get("measurements", 0)
     raw_messages = diagnostics.get("raw_messages", 0)
     # Każdy punkt mapy daje trzy zdania (GGA, DPT, DBT). Postęp liczymy z
     # faktycznie odebranych ramek, więc odzwierciedla to, co doszło do bazy.
     target_sentences = frames * 3
     completed_cycles = min(frames, raw_messages // 3) if frames else 0
+
+    last_sentence = "-"
+    if last_raw is not None:
+        last_sentence = (last_raw.get("raw_text") or "-")[:66]
 
     lines: list[str] = [
         "=" * 78,
@@ -249,17 +338,35 @@ def render_screen(
         " RECEIVER (ODBIORNIK -> SQLITE)",
         "=" * 78,
         f" Nasłuch:          {host}:{port}",
-        f" Pomiary w bazie:  {measurements}",
+        f" Pomiary w bazie:  {measurement_count}",
         f" Ramki w bazie:    {raw_messages}",
         f" Typy:             {format_type_counts(diagnostics)}",
         f" Błędy danych:     {summarize_errors(diagnostics)}",
+        f" Ostatnie zdanie:  {last_sentence}",
         f" Status:           {'NASŁUCHUJE' if receiver_running else 'ZATRZYMANY'}",
         "",
         "=" * 78,
-        " Ctrl+C przerywa demonstrację.",
+        f" OSTATNIE POMIARY W BAZIE (na żywo, max {LIVE_LIMIT}):",
+        "=" * 78,
     ]
 
-    print("\033[2J\033[H", end="")
+    if measurements:
+        table_header, table_separator = build_table_header()
+        lines.append(" " + table_header)
+        lines.append(" " + table_separator)
+        lines.extend(" " + row for row in build_measurement_rows(measurements))
+    else:
+        lines.append(" (brak pomiarów - czekam na pierwsze zdania)")
+
+    lines.extend(
+        [
+            "",
+            "=" * 78,
+            " Ctrl+C przerywa demonstrację.",
+        ]
+    )
+
+    clear_screen()
     print("\n".join(lines))
 
 
@@ -288,20 +395,25 @@ def main(argv: list[str] | None = None) -> int:
         else default_database
     )
 
-    # Wybór mapy: jawna ścieżka albo interaktywna lista z tools/maps/.
+    # KROK 1: wybór mapy. Zaczynamy od czystego ekranu, żeby kroki nie
+    # nakładały się na wcześniejsze wyjście terminala.
+    clear_screen()
+    print_step_header(1, "WYBÓR MAPY")
     if arguments.csv:
         csv_path = Path(arguments.csv)
         if not csv_path.is_file():
             print(f"BŁĄD: plik CSV '{arguments.csv}' nie istnieje.", file=sys.stderr)
             return 1
+        print(f" Mapa: {csv_path.name} (z flagi --csv)")
     else:
         try:
             csv_path = choose_map_file(DEFAULT_MAPS_DIR)
         except (FileNotFoundError, ValueError) as error:
             print(f"BŁĄD: {error}", file=sys.stderr)
             return 1
+        print(f" Wybrano: {csv_path.name}")
 
-    # Faza 1: wczytanie i konwersja CSV.
+    # Wczytanie i walidacja punktów należy jeszcze do kroku 1.
     rows = load_csv_rows(csv_path)
     if not rows:
         print("BŁĄD: brak poprawnych wierszy w pliku CSV.", file=sys.stderr)
@@ -313,13 +425,30 @@ def main(argv: list[str] | None = None) -> int:
         # do liczby punktów, chyba że użytkownik świadomie podał mniej.
         frames = min(frames, len(rows))
 
-    survey_name = arguments.survey or survey_name_from_map(csv_path)
+    # KROK 2: nazwa pomiaru/sesji. Jawna flaga albo pytanie w terminalu.
+    clear_screen()
+    print_step_header(2, "NAZWA POMIARU / SESJI")
+    try:
+        survey_name = resolve_survey_name(csv_path, arguments.survey)
+    except ValueError as error:
+        print(f"BŁĄD: {error}", file=sys.stderr)
+        return 1
+
+    # KROK 3: przygotowanie bazy i pliku zdań NMEA.
+    clear_screen()
+    print_step_header(3, "PRZYGOTOWANIE BAZY")
+    print(f" Baza:            {database_path}")
+    print(f" Mapa:            {csv_path.name}")
+    print(f" Sesja/mapa:      {survey_name}")
+    print(f" Punktów w pliku: {len(rows)} | do wysłania: {frames}")
+
     workdir = Path(tempfile.mkdtemp(prefix="nmea_demo_"))
     sentences_path = build_sentences_file(rows, workdir)
 
     if not init_database(database_path):
         shutil.rmtree(workdir, ignore_errors=True)
         return 1
+    print(" Baza gotowa.")
 
     port = arguments.port or find_free_port()
     host = "127.0.0.1"
@@ -390,8 +519,9 @@ def main(argv: list[str] | None = None) -> int:
 
         while simulator.poll() is None:
             diagnostics = get_diagnostics(connection)
+            live_measurements = fetch_latest_measurements(connection, LIVE_LIMIT)
             render_screen(
-                "WYSYŁKA I ODBIÓR",
+                "KROK 4: WYSYŁKA I ODBIÓR",
                 csv_path,
                 database_path,
                 survey_name,
@@ -401,6 +531,8 @@ def main(argv: list[str] | None = None) -> int:
                 diagnostics,
                 sender_running,
                 receiver_running,
+                measurements=live_measurements,
+                last_raw=fetch_last_raw(connection),
             )
             time.sleep(REFRESH_INTERVAL_S)
 
@@ -409,7 +541,7 @@ def main(argv: list[str] | None = None) -> int:
         time.sleep(0.5)
         diagnostics = get_diagnostics(connection)
         render_screen(
-            "ZAKOŃCZONO WYSYŁKĘ",
+            "KROK 4: ZAKOŃCZONO WYSYŁKĘ",
             csv_path,
             database_path,
             survey_name,
@@ -419,6 +551,8 @@ def main(argv: list[str] | None = None) -> int:
             diagnostics,
             sender_running,
             receiver_running,
+            measurements=fetch_latest_measurements(connection, LIVE_LIMIT),
+            last_raw=fetch_last_raw(connection),
         )
     except KeyboardInterrupt:
         print("\nPrzerwano przez użytkownika.")
@@ -441,8 +575,9 @@ def main(argv: list[str] | None = None) -> int:
             connection.close()
         shutil.rmtree(workdir, ignore_errors=True)
 
-    # Faza 4: końcowy podgląd bazy tym samym narzędziem co na co dzień.
-    print("\n")
+    # KROK 5: końcowy podgląd bazy tym samym narzędziem co na co dzień.
+    clear_screen()
+    print_step_header(5, "PODGLĄD BAZY")
     lines, exit_code = build_report(database_path, PREVIEW_LIMIT, 0.0)
     print("\n".join(lines))
     print(" DEMONSTRACJA ZAKOŃCZONA.")

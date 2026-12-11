@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.15.1] - 2026-12-11
+
+### Fixed
+- `tools/csv_to_nmea.py` 0.2.1 - pusta linia między listą map a pytaniem
+  o numer, żeby wyraźnie oddzielić listę od miejsca wyboru (dotyczy też
+  kroku 1 w `tools/demo.py`).
+
+## [0.15.0] - 2026-12-11
+
+### Changed
+- `tools/demo.py` 0.4.0 - demo prowadzi teraz przez numerowane kroki, każdy
+  na czystym ekranie: `KROK 1: WYBÓR MAPY`, `KROK 2: NAZWA POMIARU / SESJI`,
+  `KROK 3: PRZYGOTOWANIE BAZY`, `KROK 4: WYSYŁKA I ODBIÓR`,
+  `KROK 5: PODGLĄD BAZY`. Ekran czyści się także na starcie programu.
+
+### Docs
+- `README.md` i `docs/workflow_cheatsheet.md` - opis pięciu kroków demo.
+
+## [0.14.0] - 2026-12-11
+
+### Added
+- `tools/demo.py` 0.3.0 - jawny krok `NAZWA POMIARU / SESJI`: po wyborze mapy
+  program pyta o nazwę (Enter = nazwa pliku CSV), a `--survey` pomija pytanie.
+  Nazwa trafia do tabeli `surveys` i wiąże wszystkie pomiary sesji przez
+  `survey_id`.
+
+### Docs
+- `README.md` i `docs/workflow_cheatsheet.md` - opis kroku nazwy pomiaru.
+
+## [0.13.0] - 2026-12-11
+
+### Changed
+- `tools/demo.py` 0.2.0 - wolniejsze domyślne tempo (`--interval` 1.0 s), żeby
+  wyraźnie widzieć przesyłane punkty. Na dole ekranu stale widoczna tabela
+  `OSTATNIE POMIARY W BAZIE` (max 8), odświeżana wraz z resztą ekranu co 0,5 s.
+  W sekcji `RECEIVER` pokazywane jest ostatnio odebrane zdanie.
+
+### Docs
+- `README.md` i `docs/workflow_cheatsheet.md` - opis tabeli na żywo i tempa.
+
 ## [0.12.0] - 2026-12-11
 
 ### Added

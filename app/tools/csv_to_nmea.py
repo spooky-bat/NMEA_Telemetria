@@ -1,6 +1,6 @@
 """
 Module: csv_to_nmea.py
-Version: 0.2.0
+Version: 0.2.1
 Description: Konwerter pliku CSV (szerokość, długość, głębokość) na zdania NMEA
 0183 (GGA, DPT, DBT). Potrafi pokazać mapy z folderu tools/maps/ i pozwolić
 wybrać jedną do przetworzenia. Korzysta z funkcji z nmea_generator.py.
@@ -80,6 +80,10 @@ def choose_map_file(maps_dir: Path) -> Path:
         points = count_data_rows(path)
         points_text = f"{points} punktów" if points is not None else "?"
         print(f"  {index}) {path.name}   ({points_text})")
+
+    # Pusty wiersz oddziela listę map od pytania - łatwiej zauważyć, gdzie
+    # trzeba wpisać numer, zwłaszcza gdy lista jest długa.
+    print()
 
     while True:
         try:

@@ -289,9 +289,23 @@ a ekran pokazuje dwie sekcje z nagłówkami `SENDER` i `RECEIVER`.
 python tools/demo.py
 ```
 
-Program pokazuje listę map z `tools/maps/`, pyta o numer, potem sam:
-inicjalizuje bazę, uruchamia odbiornik i symulator, rysuje postęp i kończy
-podglądem tabeli. Nie powiela logiki - wywołuje istniejące programy.
+Demo prowadzi przez pięć kroków, każdy na czystym ekranie:
+
+1. `KROK 1: WYBÓR MAPY` - lista plików z `tools/maps/` i numer do wyboru,
+2. `KROK 2: NAZWA POMIARU / SESJI` - nazwa sesji (Enter = nazwa pliku CSV;
+   `--survey` pomija pytanie),
+3. `KROK 3: PRZYGOTOWANIE BAZY` - inicjalizacja bazy i pliku zdań,
+4. `KROK 4: WYSYŁKA I ODBIÓR` - odbiornik i symulator w tle, panel na żywo,
+5. `KROK 5: PODGLĄD BAZY` - tabela z zapisanymi pomiarami.
+
+Program nie powiela logiki - wywołuje istniejące programy. Nazwa trafia do
+tabeli `surveys` i wszystkie pomiary tej sesji dostają ten sam `survey_id`.
+
+Ekran odświeża się co 0,5 s i składa się z trzech części: `SENDER`, `RECEIVER`
+oraz stale widocznej tabeli `OSTATNIE POMIARY W BAZIE`, która rośnie w trakcie
+transmisji. Domyślny odstęp między punktami to 1 s (`--interval`), żeby dokładnie
+widzieć, jak kolejne zdania dochodzą do bazy. W sekcji `RECEIVER` pokazujemy
+też ostatnio odebrane zdanie.
 
 Parametry (przydatne do automatyzacji):
 
@@ -307,7 +321,7 @@ python tools/demo.py --interval 0.1 --port 5000
 | `--database SCIEZKA` | inny plik bazy (domyślnie z konfiguracji) |
 | `--survey NAZWA` | nazwa sesji; domyślnie nazwa pliku CSV |
 | `--frames N` | ile punktów wysłać; `0` = wszystkie |
-| `--interval SEK` | odstęp między punktami |
+| `--interval SEK` | odstęp między punktami (domyślnie 1.0) |
 | `--port PORT` | port receivera; `0` = wolny automatycznie |
 
 ## Konfiguracja
