@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.12.0] - 2026-12-11
+
+### Added
+- `tools/demo.py` 0.1.0 - terminalowy wrapper na cały system w jednym oknie:
+  wybór mapy CSV, konwersja na NMEA, uruchomienie odbiornika i symulatora jako
+  osobnych procesów po TCP, podgląd na żywo w sekcjach `SENDER` i `RECEIVER`
+  oraz końcowy podgląd bazy. Nie duplikuje logiki, nie zmienia architektury.
+  Flagi: `--csv`, `--database`, `--survey`, `--frames`, `--interval`, `--port`.
+
+### Docs
+- `README.md` - sekcja o demo i tabela flag.
+- `docs/workflow_cheatsheet.md` - skrót `python tools/demo.py`, tabela flag.
+- `docs/system_overview.md` - wrapper w spisie elementów.
+
 ## [0.11.1] - 2026-12-11
 
 ### Docs

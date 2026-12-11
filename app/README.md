@@ -51,6 +51,7 @@ app/
 ├── tools/
 │   ├── database_viewer.py
 │   ├── csv_to_nmea.py       # CSV -> zdania NMEA (GGA/DPT/DBT)
+│   ├── demo.py              # wrapper: cały proces w jednym terminalu
 │   └── maps/                # mapy CSV do konwertera
 │       └── rzeczywista_mapa.csv  # referencyjny plik CSV
 ├── config/
@@ -276,6 +277,38 @@ python storage/backup_database.py --database data/test.db --output data/backups
 `--keep N` zostawia N najnowszych kopii i usuwa starsze (0 = bez limitu).
 Bez `--keep` nic nie jest usuwane. Kopia jest pełnym plikiem SQLite - można ją
 otworzyć tym samym podglądem przez `--database`.
+
+### 7. Demonstracja jednym poleceniem (`tools/demo.py`)
+
+Wrapper prowadzi cały proces w jednym terminalu: wybór mapy CSV, konwersja na
+NMEA, wysyłka przez symulator, odbiór i zapis, na końcu podgląd bazy.
+Sender i receiver działają w tle jako osobne procesy połączone prawdziwym TCP,
+a ekran pokazuje dwie sekcje z nagłówkami `SENDER` i `RECEIVER`.
+
+```bash
+python tools/demo.py
+```
+
+Program pokazuje listę map z `tools/maps/`, pyta o numer, potem sam:
+inicjalizuje bazę, uruchamia odbiornik i symulator, rysuje postęp i kończy
+podglądem tabeli. Nie powiela logiki - wywołuje istniejące programy.
+
+Parametry (przydatne do automatyzacji):
+
+```bash
+python tools/demo.py --csv tools/maps/rzeczywista_mapa.csv --frames 5
+python tools/demo.py --database data/test.db --survey "Moja_mapa"
+python tools/demo.py --interval 0.1 --port 5000
+```
+
+| Flaga | Znaczenie |
+|---|---|
+| `--csv PLIK` | mapa bez pytania o numer |
+| `--database SCIEZKA` | inny plik bazy (domyślnie z konfiguracji) |
+| `--survey NAZWA` | nazwa sesji; domyślnie nazwa pliku CSV |
+| `--frames N` | ile punktów wysłać; `0` = wszystkie |
+| `--interval SEK` | odstęp między punktami |
+| `--port PORT` | port receivera; `0` = wolny automatycznie |
 
 ## Konfiguracja
 

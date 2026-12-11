@@ -20,6 +20,7 @@ i punkt wyjścia przy budowie wizualizera.
 | 6 | **Normalizacja i zapis** | wspólny rekord: metry, stopnie dziesiętne, ISO UTC, `NULL` zamiast zera; transakcyjny zapis ramki + pomiaru; opcjonalne przypisanie pozycji GPS z osobnym czasem |
 | 7 | **Diagnostyka i kopie** | liczniki transmisji i przetwarzania w panelach i logach; viewer pokazuje typy, statusy i ostatnie błędy; kopia przez mechanizm SQLite z kontrolą integralności i limitem |
 | 8 | **Dokumentacja** | `README.md`, `CHANGELOG.md`, `docs/nmea_reference.md` (pola NMEA) i ten dokument |
+| 9 | **Wrapper demo** | `tools/demo.py` prowadzi cały proces w jednym terminalu: wybór mapy, konwersja, wysyłka przez symulator, odbiór, podgląd bazy. Nie duplikuje logiki - uruchamia istniejące procesy po TCP |
 
 ## 2. Przepływ danych
 

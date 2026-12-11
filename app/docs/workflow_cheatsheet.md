@@ -1,12 +1,16 @@
 # Ściągawka: od CSV do danych w bazie
 
 **Dokument:** `docs/workflow_cheatsheet.md`
-**Wersja:** 0.1.0
+**Wersja:** 0.2.0
 **Opis:** Krok po kroku co uruchomić, gdzie trafiają pliki, gdzie wrzucić CSV
 z danymi wejściowymi i jakie przełączniki (flagi) ma każdy program.
 
 Wszystkie polecenia wykonuj z katalogu `app/`. Każdy program uruchamiaj we
 własnym oknie terminala - to osobne procesy, a nie jeden wielki skrypt.
+
+> **Skrót dla niecierpliwych:** `python tools/demo.py` robi cały proces
+> w jednym terminalu (wybór mapy, konwersja, wysyłka, odbiór, podgląd bazy).
+> Poniższe sekcje opisują ten sam proces krok po kroku, ręcznie.
 
 ---
 
@@ -202,6 +206,17 @@ Różnica: pomijasz krok z `csv_to_nmea.py` i nie podajesz `--data-file`.
 | `--output KATALOG` | katalog docelowy kopii |
 | `--keep N` | zostaw N najnowszych kopii, usuń starsze; `0` = bez limitu |
 
+### `tools/demo.py`
+
+| Flaga | Znaczenie |
+|---|---|
+| `--csv PLIK` | mapa bez pytania o numer |
+| `--database SCIEZKA` | inny plik bazy |
+| `--survey NAZWA` | nazwa sesji; domyślnie nazwa pliku CSV |
+| `--frames N` | ile punktów wysłać; `0` = wszystkie |
+| `--interval SEK` | odstęp między punktami |
+| `--port PORT` | port receivera; `0` = wolny automatycznie |
+
 ---
 
 ## 6. Najważniejsze klucze `config/settings.json`
@@ -224,6 +239,9 @@ Różnica: pomijasz krok z `csv_to_nmea.py` i nie podajesz `--data-file`.
 
 ## 7. Szybka checklista
 
+Najszybciej: `python tools/demo.py` (wybór mapy i cały proces w jednym).
+
+Ręcznie:
 1. `python storage/init_database.py`
 2. Wrzuć CSV do `app/tools/maps/` (np. `moja_mapa.csv`).
 3. `python tools/csv_to_nmea.py --list` - sprawdź, czy mapa jest na liście.
