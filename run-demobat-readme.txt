@@ -9,7 +9,8 @@ KROKI
    - otwiera terminal, wchodzi do app/ i uruchamia tools/demo.py.
 
 2. KROK 1: WYBÓR MAPY
-   - pokazuje pliki CSV z app/tools/maps/; wpisz numer mapy.
+   - pokazuje mapy z usermaps/ ([UŻYTKOWNIK]) oraz wbudowany wzorzec
+     z app/tools/maps/ ([WZORZEC MAPY (demo)]); wpisz numer mapy.
 
 3. KROK 2: NAZWA POMIARU / SESJI
    - podaj nazwę mapy/sesji; Enter = nazwa pliku CSV.
@@ -30,13 +31,16 @@ KROKI
 
 GDZIE CO JEST
 -------------
-- baza:  app/data/bathymetry.db
-- logi:  app/logs/
-- mapy:  app/tools/maps/
+- baza:            app/data/bathymetry.db
+- logi:            app/logs/
+- mapy użytkownika: usermaps/  (tutaj wrzucaj swoje CSV)
+- mapa wzorcowa:    app/tools/maps/mapa_referencyjna.csv
 
 ŚWIEŻA BAZA ZA KAŻDYM RAZEM
 ---------------------------
-- usuń app/data/bathymetry.db przed uruchomieniem, albo
+- uruchom z flagą --fresh, np.:
+  run_demo.bat --fresh --survey "MapaTest3"
+  (usuwa wszystkie pomiary, ramki i sesje z wybranej bazy), albo
 - uruchom: run_demo.bat --database data\nowa_baza.db
 
 GDY COŚ NIE DZIAŁA

@@ -53,7 +53,7 @@ app/
 │   ├── csv_to_nmea.py       # CSV -> zdania NMEA (GGA/DPT/DBT)
 │   ├── demo.py              # wrapper: cały proces w jednym terminalu
 │   └── maps/                # mapy CSV do konwertera
-│       └── rzeczywista_mapa.csv  # referencyjny plik CSV
+│       └── mapa_referencyjna.csv  # wzorcowy plik CSV
 ├── config/
 │   └── settings.json
 ├── docs/
@@ -226,7 +226,7 @@ SCIEZKA`, `--interval SEK`.
 
 Zamiast generować trasę w symulatorze, można podać własne mapy CSV
 z punktami pomiarowymi i zamienić je na zdania NMEA. Mapy trzymamy w
-`tools/maps/`; każdy plik ma format jak `tools/maps/rzeczywista_mapa.csv`.
+`tools/maps/`; każdy plik ma format jak `tools/maps/mapa_referencyjna.csv`.
 
 Podgląd dostępnych map:
 
@@ -244,7 +244,7 @@ Skrypt wypisze numerowaną listę plików z `tools/maps/` (z liczbą punktów)
 i poprosi o numer. Jawna ścieżka działa bez pytania:
 
 ```bash
-python tools/csv_to_nmea.py --csv tools/maps/rzeczywista_mapa.csv --output tools/sentencje.txt
+python tools/csv_to_nmea.py --csv tools/maps/mapa_referencyjna.csv --output tools/sentencje.txt
 ```
 
 Plik CSV ma trzy kolumny: `latitude,longitude,depth_m` (stopnie dziesiętne
@@ -295,10 +295,12 @@ demo i po zakończeniu czeka na klawisz, żeby okno nie zniknęło.
 
 Demo prowadzi przez pięć kroków, każdy na czystym ekranie:
 
-1. `KROK 1: WYBÓR MAPY` - lista plików z `tools/maps/` i numer do wyboru,
+1. `KROK 1: WYBÓR MAPY` - lista map z `usermaps/` (obok `run_demo.bat`,
+   `[UŻYTKOWNIK]`) oraz z `tools/maps/` (wbudowany `[WZORZEC MAPY (demo)]`),
 2. `KROK 2: NAZWA POMIARU / SESJI` - nazwa sesji (Enter = nazwa pliku CSV;
    `--survey` pomija pytanie),
-3. `KROK 3: PRZYGOTOWANIE BAZY` - inicjalizacja bazy i pliku zdań,
+3. `KROK 3: PRZYGOTOWANIE BAZY` - inicjalizacja bazy i pliku zdań;
+   z flagą `--fresh` dodatkowo czyści wszystkie dane (pomiary, ramki, sesje),
 4. `KROK 4: WYSYŁKA I ODBIÓR` - odbiornik i symulator w tle, panel na żywo,
 5. `KROK 5: PODGLĄD BAZY` - przeglądarka bazy ze stronami (domyślnie po 20
    pomiarów). Wpisujesz numer strony, `n` = następna, `p` = poprzednia,
@@ -316,7 +318,7 @@ też ostatnio odebrane zdanie.
 Parametry (przydatne do automatyzacji):
 
 ```bash
-python tools/demo.py --csv tools/maps/rzeczywista_mapa.csv --frames 5
+python tools/demo.py --csv tools/maps/mapa_referencyjna.csv --frames 5
 python tools/demo.py --database data/test.db --survey "Moja_mapa"
 python tools/demo.py --interval 0.1 --port 5000
 ```
@@ -330,6 +332,13 @@ python tools/demo.py --interval 0.1 --port 5000
 | `--interval SEK` | odstęp między punktami (domyślnie 1.0) |
 | `--port PORT` | port receivera; `0` = wolny automatycznie |
 | `--page-size N` | ile pomiarów na stronę w kroku 5 (domyślnie 20) |
+| `--fresh` | usuń całe dane z wybranej bazy przed startem (destrukcyjne) |
+
+Przykład czystego testu na domyślnej bazie:
+
+```bash
+python tools/demo.py --csv tools/maps/mapa_referencyjna.csv --survey "MapaTest3" --fresh
+```
 
 ## Konfiguracja
 

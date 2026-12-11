@@ -22,7 +22,7 @@ własnym oknie terminala - to osobne procesy, a nie jeden wielki skrypt.
 | Kopie zapasowe | `app/data/backups/` | `storage.backup_directory` lub `--output` |
 | Logi programów | `app/logs/<program>.log` | `logging.directory` w konfiguracji |
 | Schemat bazy | `app/storage/schema.sql` | plik projektu (nie ruszać ręcznie) |
-| Plik CSV z danymi | `app/tools/maps/` | folder map lub `--maps-dir` |
+| Plik CSV z danymi | `usermaps/` (demo) i `app/tools/maps/` (konwerter) | folder map lub `--maps-dir` |
 | Plik zdań NMEA (`--output`) | dowolne miejsce, np. `app/tools/sentencje.txt` | opcja `--output` konwertera |
 
 Ścieżki względne liczą się od katalogu, z którego uruchamiasz program. Jeśli
@@ -48,10 +48,12 @@ latitude,longitude,depth_m
 54.35220,18.64680,12.80
 ```
 
-Gdzie go położyć: w folderze map `app/tools/maps/`, obok wzorca
-`rzeczywista_mapa.csv`. Możesz tam wrzucić wiele plików - konwerter pokaże je
-jako listę do wyboru. Plik spoza folderu też zadziała, jeśli podasz `--csv`.
-Wzorcowy plik to `app/tools/maps/rzeczywista_mapa.csv`.
+Gdzie go położyć: swoje mapy wrzucaj do `usermaps/` w katalogu głównym
+(obok `run_demo.bat`). Demo pokaże je jako `[UŻYTKOWNIK]`. Wbudowany wzorzec
+to `app/tools/maps/mapa_referencyjna.csv`, oznaczony na liście jako
+`[WZORZEC MAPY (demo)]`. Plik spoza folderów też zadziała, jeśli podasz
+`--csv`. Konwerter `csv_to_nmea.py` nadal przegląda `tools/maps/`, a demo -
+oba foldery.
 
 Zasady:
 - stopnie dziesiętne (nie `ddmm.mmmm`), minus dla S i W,
@@ -91,7 +93,7 @@ python tools/csv_to_nmea.py --output tools/sentencje.txt
 Jawna ścieżka (bez pytania):
 
 ```bash
-python tools/csv_to_nmea.py --csv tools/maps/rzeczywista_mapa.csv --output tools/sentencje.txt
+python tools/csv_to_nmea.py --csv tools/maps/mapa_referencyjna.csv --output tools/sentencje.txt
 ```
 
 Efekt: `tools/sentencje.txt` z liniami typu `$GPGGA,...`, `$SDDPT,...`, `$SDDBT,...`.
@@ -217,6 +219,7 @@ Różnica: pomijasz krok z `csv_to_nmea.py` i nie podajesz `--data-file`.
 | `--interval SEK` | odstęp między punktami (domyślnie 1.0) |
 | `--port PORT` | port receivera; `0` = wolny automatycznie |
 | `--page-size N` | ile pomiarów na stronę w kroku 5 (domyślnie 20) |
+| `--fresh` | usuń wszystkie dane z bazy przed startem (destrukcyjne) |
 
 Demo prowadzi przez 5 kroków, każdy na czystym ekranie: 1) wybór mapy,
 2) nazwa pomiaru/sesji, 3) przygotowanie bazy, 4) wysyłka i odbiór,
@@ -225,7 +228,8 @@ Demo prowadzi przez 5 kroków, każdy na czystym ekranie: 1) wybór mapy,
 Ekran kroku 4 odświeża się co 0,5 s i pokazuje na dole stale aktualizowaną
 tabelę `OSTATNIE POMIARY W BAZIE`, więc widać, jak wpisy dochodzą w trakcie
 wysyłki. Nazwa sesji ląduje w tabeli `surveys` (Enter = nazwa pliku CSV,
-`--survey` pomija pytanie).
+`--survey` pomija pytanie). Flaga `--fresh` czyści przed startem wszystkie
+dane z wybranej bazy (pomiary, ramki, sesje) - używać świadomie.
 
 ---
 

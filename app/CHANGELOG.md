@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.19.0] - 2026-12-11
+
+### Added
+- `usermaps/` w katalogu głównym (obok `run_demo.bat`) - miejsce na własne mapy
+  CSV użytkownika, z krótkim `README.txt` opisującym format.
+- `tools/demo.py` 0.7.0 - lista map łączy `usermaps/` (`[UŻYTKOWNIK]`) oraz
+  wbudowany wzorzec z `tools/maps/` (`[WZORZEC MAPY (demo)]`); pokazuje oba
+  foldery i podpowiada, gdzie wrzucać własne pliki.
+
+### Changed
+- Wzorcowy plik `tools/maps/rzeczywista_mapa.csv` przemianowany na
+  `tools/maps/mapa_referencyjna.csv`; zaktualizowane odnośniki w dokumentacji.
+- `tools/csv_to_nmea.py` 0.2.2 - komunikaty i komentarze wskazują nową nazwę
+  pliku wzorcowego.
+
+### Docs
+- `README.md`, `docs/workflow_cheatsheet.md` i `run-demobat-readme.txt` - opis
+  folderu `usermaps/`, etykiet map i nowej nazwy wzorca.
+
+## [0.18.0] - 2026-12-11
+
+### Added
+- `tools/demo.py` 0.6.0 - flaga `--fresh`: przed startem czyści wybraną bazę
+  (pomiary, ramki, sesje), zeruje liczniki AUTOINCREMENT i próbuje odzyskać
+  miejsce przez VACUUM. Krok 3 pokazuje, że czyszczenie wykonano.
+
+### Docs
+- `README.md`, `docs/workflow_cheatsheet.md` i `run-demobat-readme.txt` - opis
+  `--fresh` i przykład czystego testu.
+
 ## [0.17.0] - 2026-12-11
 
 ### Added

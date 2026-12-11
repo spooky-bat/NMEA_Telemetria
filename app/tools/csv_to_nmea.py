@@ -1,6 +1,6 @@
 """
 Module: csv_to_nmea.py
-Version: 0.2.1
+Version: 0.2.2
 Description: Konwerter pliku CSV (szerokość, długość, głębokość) na zdania NMEA
 0183 (GGA, DPT, DBT). Potrafi pokazać mapy z folderu tools/maps/ i pozwolić
 wybrać jedną do przetworzenia. Korzysta z funkcji z nmea_generator.py.
@@ -26,7 +26,7 @@ from simulator.nmea_generator import (  # noqa: E402
 )
 
 # Domyślny folder z mapami: tools/maps/ obok tego skryptu. Użytkownik może
-# wrzucać tam wiele plików CSV w formacie rzeczywista_mapa.csv.
+# wrzucać tam wiele plików CSV w formacie mapa_referencyjna.csv.
 DEFAULT_MAPS_DIR = Path(__file__).resolve().parent / "maps"
 
 
@@ -72,7 +72,7 @@ def choose_map_file(maps_dir: Path) -> Path:
     if not files:
         raise FileNotFoundError(
             f"Brak plików CSV w folderze map: {maps_dir}. "
-            "Wrzuć plik w formacie rzeczywista_mapa.csv albo podaj --csv."
+            "Wrzuć plik w formacie mapa_referencyjna.csv albo podaj --csv."
         )
 
     print(f"Dostępne mapy w {maps_dir}:")

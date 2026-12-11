@@ -1,6 +1,6 @@
 """
 Module: demo.py
-Version: 0.5.0
+Version: 0.7.0
 Description: Terminalowy wrapper na cały system NMEA. W jednym oknie prowadzi
 użytkownika przez proces: wybór mapy CSV, nadanie nazwy pomiaru/sesji,
 konwersja na zdania NMEA, wysyłka przez symulator, odbiór i zapis w odbiorniku,
@@ -48,7 +48,8 @@ from storage.database_reader import (  # noqa: E402
 )
 from tools.csv_to_nmea import (  # noqa: E402
     DEFAULT_MAPS_DIR,
-    choose_map_file,
+    count_data_rows,
+    list_map_files,
     load_csv_rows,
     process_row,
 )
@@ -58,7 +59,7 @@ from tools.database_viewer import (  # noqa: E402
 )
 
 # Wersja prezentowana w nagłówku. Odpowiada wersji tego pliku.
-PROGRAM_VERSION = "v0.4.0"
+PROGRAM_VERSION = "v0.7.0"
 
 # Co ile sekund odświeżamy obraz w trakcie wysyłki.
 REFRESH_INTERVAL_S = 0.5
@@ -68,6 +69,14 @@ LIVE_LIMIT = 8
 
 # Ile pomiarów mieści jedna strona przeglądarki bazy w kroku 5.
 PAGE_SIZE = 20
+
+# Folder map użytkownika leży w katalogu głównym repozytorium, obok
+# run_demo.bat, żeby był łatwo dostępny po pobraniu projektu.
+USER_MAPS_DIR = APP_DIR.parent / "usermaps"
+
+# Etykiety źródeł map pokazywane na liście wyboru.
+LABEL_USER_MAP = "UŻYTKOWNIK"
+LABEL_REFERENCE_MAP = "WZORZEC MAPY (demo)"
 
 # Ile czekamy, aż odbiornik zacznie nasłuchiwać na porcie.
 STARTUP_TIMEOUT_S = 10.0
@@ -148,6 +157,14 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="N",
         help=f"Ile pomiarów na stronę w kroku 5 (domyślnie {PAGE_SIZE}).",
     )
+    parser.add_argument(
+        "--fresh",
+        action="store_true",
+        help=(
+            "Przed startem usuń dane z wybranej bazy (pomiary, ramki, sesje). "
+            "Uwaga: to destrukcyjne; nagłówek kroku 3 pokaże czyszczenie."
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -179,6 +196,79 @@ def wait_for_receiver(process: subprocess.Popen, host: str, port: int) -> bool:
         except OSError:
             time.sleep(0.1)
     return False
+
+
+def list_demo_maps() -> list[tuple[Path, str]]:
+    """Zwraca mapy z obu folderów wraz z etykietą źródła.
+
+    Najpierw mapy użytkownika z `usermaps/` (obok run_demo.bat), potem
+    wbudowana mapa wzorcowa z `app/tools/maps/`. Dzięki etykietom użytkownik
+    od razu widzi, które pliki są jego, a który jest przykładem.
+    """
+    # Folder użytkownika tworzymy, żeby po pobraniu projektu od razu było
+    # wiadomo, gdzie wrzucać własne pliki CSV.
+    try:
+        USER_MAPS_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # Brak praw do utworzenia folderu nie może wywalić demo; po prostu
+        # pokażemy tylko mapy wzorcowe.
+        pass
+
+    entries: list[tuple[Path, str]] = [
+        (path, LABEL_USER_MAP) for path in list_map_files(USER_MAPS_DIR)
+    ]
+    entries.extend(
+        (path, LABEL_REFERENCE_MAP) for path in list_map_files(DEFAULT_MAPS_DIR)
+    )
+    return entries
+
+
+def choose_demo_map() -> Path:
+    """Pokazuje mapy użytkownika i wzorcową, prosi o numer; zwraca ścieżkę.
+
+    Lista jest numerowana i opisana źródłem. Jeśli użytkownik nie ma jeszcze
+    własnych map, pokazujemy podpowiedź, gdzie je wrzucić, ale nadal można
+    wybrać mapę wzorcową do demonstracji.
+    """
+    entries = list_demo_maps()
+    if not entries:
+        raise FileNotFoundError(
+            "Brak map CSV. Wrzuć plik do usermaps/ albo do "
+            f"{DEFAULT_MAPS_DIR}."
+        )
+
+    print(f" Wzorzec mapy:     {DEFAULT_MAPS_DIR}")
+    print(f" Mapy użytkownika: {USER_MAPS_DIR}")
+    print()
+    print(" Dostępne mapy:")
+
+    if not any(label == LABEL_USER_MAP for _, label in entries):
+        print(f"  (brak map użytkownika - wrzuć CSV do {USER_MAPS_DIR})")
+
+    for index, (path, label) in enumerate(entries, start=1):
+        points = count_data_rows(path)
+        points_text = f"{points} punktów" if points is not None else "?"
+        print(f"  {index}) [{label}] {path.name}   ({points_text})")
+
+    if any(label == LABEL_REFERENCE_MAP for _, label in entries):
+        print()
+        print(
+            " Mapa [WZORZEC MAPY (demo)] to wbudowany przykład. "
+            "Własne mapy wrzucaj do usermaps/."
+        )
+
+    print()
+    while True:
+        try:
+            raw = input(f" Wybierz numer mapy [1-{len(entries)}]: ").strip()
+        except EOFError as error:
+            raise ValueError(
+                "Brak wyboru mapy (koniec wejścia). Podaj --csv."
+            ) from error
+
+        if raw.isdigit() and 1 <= int(raw) <= len(entries):
+            return entries[int(raw) - 1][0]
+        print(f" Nieprawidłowy wybór. Podaj liczbę od 1 do {len(entries)}.")
 
 
 def build_sentences_file(rows: list[dict], directory: Path) -> Path:
@@ -217,6 +307,46 @@ def init_database(database_path: Path) -> bool:
         print(result.stderr, file=sys.stderr)
         return False
     return True
+
+
+def wipe_database(database_path: Path) -> bool:
+    """Usuwa wszystkie dane z bazy: pomiary, ramki i sesje.
+
+    Używane przez flagę --fresh. Kasujemy w kolejności od najbardziej zależnych
+    rekordów, w jednej transakcji, a na końcu zerujemy liczniki AUTOINCREMENT,
+    żeby nowe pomiary znów miały id od 1. VACUUM jest próbą odzyskania miejsca;
+    gdy przeszkadza inny czytelnik, pomijamy je bez przerywania pracy.
+    """
+    try:
+        connection = sqlite3.connect(database_path, timeout=10.0)
+    except sqlite3.Error as error:
+        print(f"BŁĄD: nie można otworzyć bazy do czyszczenia: {error}", file=sys.stderr)
+        return False
+
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        with connection:
+            connection.execute("DELETE FROM measurements")
+            connection.execute("DELETE FROM raw_messages")
+            connection.execute("DELETE FROM surveys")
+            try:
+                connection.execute(
+                    "DELETE FROM sqlite_sequence "
+                    "WHERE name IN ('measurements', 'raw_messages', 'surveys')"
+                )
+            except sqlite3.Error:
+                # sqlite_sequence istnieje tylko dla tabel z AUTOINCREMENT.
+                pass
+        try:
+            connection.execute("VACUUM")
+        except sqlite3.Error:
+            pass
+        return True
+    except sqlite3.Error as error:
+        print(f"BŁĄD: czyszczenie bazy nie powiodło się: {error}", file=sys.stderr)
+        return False
+    finally:
+        connection.close()
 
 
 def survey_name_from_map(csv_path: Path) -> str:
@@ -530,7 +660,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f" Mapa: {csv_path.name} (z flagi --csv)")
     else:
         try:
-            csv_path = choose_map_file(DEFAULT_MAPS_DIR)
+            csv_path = choose_demo_map()
         except (FileNotFoundError, ValueError) as error:
             print(f"BŁĄD: {error}", file=sys.stderr)
             return 1
@@ -572,6 +702,14 @@ def main(argv: list[str] | None = None) -> int:
         shutil.rmtree(workdir, ignore_errors=True)
         return 1
     print(" Baza gotowa.")
+
+    # --fresh: czyścimy dane po upewnieniu się, że struktura istnieje.
+    if arguments.fresh:
+        print(" Czyszczenie bazy (--fresh): pomiary, ramki i sesje...")
+        if not wipe_database(database_path):
+            shutil.rmtree(workdir, ignore_errors=True)
+            return 1
+        print(" Baza wyczyszczona do zera.")
 
     port = arguments.port or find_free_port()
     host = "127.0.0.1"
