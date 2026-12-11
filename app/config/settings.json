@@ -7,6 +7,10 @@
   "database": {
     "path": "data/bathymetry.db"
   },
+  "storage": {
+    "source": "tcp",
+    "attach_position_max_age_s": 5.0
+  },
   "logging": {
     "level": "INFO",
     "directory": "logs"

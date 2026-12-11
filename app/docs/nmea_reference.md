@@ -1,7 +1,7 @@
 # Ściągawka NMEA 0183
 
 **Dokument:** `docs/nmea_reference.md`
-**Wersja:** 0.2.0
+**Wersja:** 0.3.0
 **Opis:** Elementy standardu NMEA 0183, które wykorzystuje prototyp, wraz
 z mapowaniem na kod i bazę danych. Dokument dla właściciela projektu, nie
 specyfikacja urządzeń.
@@ -251,8 +251,8 @@ przypadek w parserze, mapowanie w normalizatorze.
 | dzielenie strumienia na zdania | `receiver/stream_framer.py` → `StreamFramer` | gotowe |
 | tekst zdania → pola | `receiver/nmea_parser.py` → `parse_sentence` | gotowe |
 | pola → wartości liczbowe | `receiver/nmea_parser.py` → `decode_sentence` | gotowe |
-| pola → wspólny rekord | `receiver/normalizer.py` | etap 6 |
-| zapis rekordu | `storage/database_writer.py` | etap 6 |
+| pola → wspólny rekord | `receiver/normalizer.py` → `Normalizer` | gotowe |
+| zapis rekordu | `storage/database_writer.py` → `DatabaseWriter` | gotowe |
 
 Mapowanie na bazę (`storage/schema.sql`):
 
@@ -265,6 +265,12 @@ Mapowanie na bazę (`storage/schema.sql`):
 | typ zdania | `message_type` (`GGA` / `DPT` / `DBT`) |
 | czas przypisanej pozycji | `position_measured_at` |
 | pełny tekst zdania | `raw_messages.raw_text` |
+
+Zdania `DPT`/`DBT` nie niosą czasu urządzenia, więc `measured_at` jest w nich
+`NULL`. Gdy odbiornik przypisze do głębokości ostatnią pozycję GPS (domyślnie
+nie starszą niż 5 s), wpisze jej czas do `position_measured_at` - dzięki temu
+widać, że współrzędne nie są z chwili pomiaru głębokości. Ustawienie
+`storage.attach_position_max_age_s = 0` wyłącza przypisywanie.
 
 ---
 

@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.6.0] - 2026-12-11
+
+### Added
+- `receiver/normalizer.py` - wspólny rekord pomiaru: głębokość zawsze w metrach,
+  współrzędne w stopniach dziesiętnych, czasy w ISO 8601 UTC, brak danych jako
+  `None`. GGA aktualizuje tracker pozycji, DPT/DBT mogą dostać ostatnią pozycję
+  GPS tylko w zadanym wieku i z osobnym `position_measured_at`.
+- `storage/database_writer.py` - zapis surowej ramki i pomiaru w jednej
+  transakcji, parametryzowany SQL, wykrywanie braku schematu, licznik pomiarów.
+- `storage/storage_config.py` - ścieżka bazy, nazwa źródła i wiek pozycji
+  z sekcji `database` i `storage`.
+- `common/records.py` - wspólny kontrakt `RawMessageRecord` i
+  `MeasurementRecord` między normalizatorem a warstwą bazy, bez wzajemnych
+  importów.
+- Opcja `--database` w odbiorniku - pozwala zapisywać do innego pliku, np.
+  w testach.
+- `peek_sentence_type()` w parserze - rozpoznaje typ zdania także wtedy, gdy
+  suma kontrolna jest błędna, żeby zapisać to w diagnostyce.
+
+### Changed
+- `receiver/receiver.py` 0.3.0 - pełny łańcuch: TCP -> framer -> parser ->
+  normalizator -> SQLite. Każde zdanie trafia do `raw_messages`, poprawne
+  dodatkowo do `measurements`. Panel pokazuje liczbę zapisanych pomiarów
+  i ramek oraz błędy zapisu. Start bez zainicjalizowanej bazy kończy się
+  czytelnym błędem.
+- `common/config.py` 0.4.0 - walidacja opcjonalnej sekcji `storage`.
+- `config/settings.json` - sekcja `storage` z `source` i
+  `attach_position_max_age_s`.
+- `docs/nmea_reference.md` 0.3.0 - normalizator i writer oznaczone jako gotowe.
+- `README.md` - opis zapisu, przypisywania pozycji i opcji `--database`.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added

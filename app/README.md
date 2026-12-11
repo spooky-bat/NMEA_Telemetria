@@ -3,11 +3,11 @@
 Prototyp systemu telemetrycznego NMEA 0183: symulator nadajnika, odbiornik TCP,
 parser, normalizacja danych i zapis do SQLite.
 
-**Status:** Etap 5 z `PLAN.md` ukończony - wspólna konfiguracja, logowanie,
-warstwa bazy danych, transmisja TCP, generator zdań NMEA (GGA, DPT, DBT),
-ramkowanie strumienia i parser z weryfikacją sum kontrolnych. Odbiornik
-pokazuje już zdekodowane odczyty; normalizacja i zapis do bazy pojawią się
-w etapie 6.
+**Status:** Etap 6 z `PLAN.md` ukończony - wspólna konfiguracja, logowanie,
+transmisja TCP, generator zdań NMEA, ramkowanie, parser, normalizacja oraz
+zapis do SQLite (pomiary i surowe ramki). Cały przepływ danych działa: symulator
+wysyła zdania, odbiornik je interpretuje i zapisuje, a `database_viewer.py`
+pokazuje rekordy z bazy.
 
 Ściągawka standardu NMEA (pola zdań, checksum, współrzędne, mapowanie na bazę)
 znajduje się w [`docs/nmea_reference.md`](docs/nmea_reference.md).
@@ -24,6 +24,7 @@ app/
 ├── common/             # wspólne moduły dla wszystkich programów
 │   ├── config.py       # loader config/settings.json
 │   ├── logging_setup.py# konfiguracja logów do terminala i logs/
+│   ├── records.py      # wspólny rekord: ramka i pomiar gotowe do zapisu
 │   ├── shutdown.py     # obsługa Ctrl+C i sygnałów przerwania
 │   └── terminal.py     # panele ASCII, liczniki, podgląd bajtów
 ├── simulator/          # samodzielny program nadajnika
@@ -42,6 +43,7 @@ app/
 │   ├── init_database.py
 │   ├── database_writer.py
 │   ├── database_reader.py
+│   ├── storage_config.py
 │   └── backup_database.py
 ├── tools/
 │   └── database_viewer.py
@@ -86,18 +88,39 @@ python receiver/receiver.py
 Program nasłuchuje na adresie i porcie z `config/settings.json`. Strumień
 bajtów jest składany w kompletne zdania NMEA (także gdy jedno zdanie przyjdzie
 w dwóch odczytach albo kilka zdań w jednym), a każde zdanie jest sprawdzane
-i parsowane. Panel pokazuje stan połączenia, liczniki porcji i bajtów, liczbę
-zdań z podziałem na GGA/DPT/DBT, liczbę błędów (zła suma kontrolna, złe pola,
-nieznane typy, śmieci w strumieniu), ostatnie zdanie oraz zdekodowany odczyt.
-Po rozłączeniu klienta wraca do nasłuchu i czeka na kolejne połączenie.
-Ctrl+C kończy pracę.
+i parsowane. Poprawne zdania trafiają jako pomiary do tabeli `measurements`,
+a **każde** zdanie - także błędne - jako surowa ramka do `raw_messages`.
+Panel pokazuje stan połączenia, liczniki porcji i bajtów, liczbę zdań
+z podziałem na GGA/DPT/DBT, liczbę zapisanych pomiarów i ramek, liczbę błędów
+(zła suma kontrolna, złe pola, nieznane typy, śmieci w strumieniu), ostatnie
+zdanie oraz zdekodowany odczyt. Po rozłączeniu klienta wraca do nasłuchu
+i czeka na kolejne połączenie. Ctrl+C kończy pracę.
 
-Inny port lub adres:
+Inny port, adres lub plik bazy:
 
 ```bash
 python receiver/receiver.py --port 5001
 python receiver/receiver.py --host 0.0.0.0
+python receiver/receiver.py --database data/test.db
 ```
+
+Baza musi istnieć i mieć schemat - odbiornik nie tworzy go po cichu. Jeśli
+pliku brakuje, program kończy się czytelnym błędem i przypomina o uruchomieniu
+`init_database.py`. Opcja `--database` jest przydatna w testach, żeby nie
+mieszać danych z codzienną bazą.
+
+### Zapis danych i łączenie pozycji
+
+Każde zdanie jest zapisywane w jednej transakcji: surowa ramka i (jeśli zdanie
+było poprawne) wynikowy pomiar. Dzięki temu w bazie zawsze można sprawdzić,
+z jakiego tekstu powstał dany rekord.
+
+Pomiar głębokości z DPT/DBT nie ma własnego czasu urządzenia. Odbiornik może
+przypisać do niego ostatnią pozycję GPS, ale tylko wtedy, gdy nie jest starsza
+niż `storage.attach_position_max_age_s` (domyślnie 5 s). Taka pozycja dostaje
+własny znacznik `position_measured_at`, więc widać, z jakiego momentu pochodzi.
+Wartość `0` wyłącza mechanizm całkowicie - wtedy pomiar głębokości ma puste
+współrzędne.
 
 ### 3. Symulator (terminal 2)
 
@@ -165,6 +188,7 @@ więc projekt działa po przeniesieniu w inne miejsce.
 {
   "network": { "protocol": "tcp", "host": "127.0.0.1", "port": 5000 },
   "database": { "path": "data/bathymetry.db" },
+  "storage": { "source": "tcp", "attach_position_max_age_s": 5.0 },
   "logging": { "level": "INFO", "directory": "logs" },
   "simulator": {
     "interval_ms": 1000,
@@ -212,6 +236,13 @@ WARNING nietypowe dane lub zdarzenia, ERROR błąd działania.
 - Parser ma własną kopię funkcji sumy kontrolnej - działa w innym procesie niż
   generator i nie importuje warstwy symulatora. Dzięki temu odbiornik nie ufa
   sumie z nadajnika, tylko liczy ją samodzielnie.
+- Brak danych w NMEA trafia do bazy jako `NULL`, a zmierzone zero zostaje
+  zerem. Dotyczy to współrzędnych, głębokości i czasów - podmiana braku na 0
+  byłaby zmyśleniem pomiaru.
+- Tabela `raw_messages` przechowuje każde odebrane zdanie wraz ze statusem
+  parsowania, także te z błędną sumą kontrolną lub nieobsługiwanym typem.
+  Tabela `measurements` zawiera tylko poprawne, znormalizowane pomiary
+  i wskazuje na swoją surową ramkę przez `raw_message_id`.
 - Generator NMEA nie zna sieci, a symulator nie zna szczegółów formatu zdań.
   Dzięki temu ten sam generator można podłączyć później do UDP albo portu COM.
 - Suma kontrolna liczy się z treści zdania między `$` i `*`. Symulator sprawdza

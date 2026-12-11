@@ -1,9 +1,10 @@
 """
 Module: config.py
-Version: 0.3.0
+Version: 0.4.0
 Description: Wspólny loader konfiguracji. Czyta config/settings.json, sprawdza
 poprawność wartości, w tym opcjonalnych sekcji simulator (z parametrami
-generatora NMEA) i receiver, oraz rozwiązuje ścieżki względne na katalog aplikacji.
+generatora NMEA), receiver i storage, oraz rozwiązuje ścieżki względne
+na katalog aplikacji.
 """
 
 from __future__ import annotations
@@ -161,6 +162,8 @@ def _validate(raw: dict[str, Any], path: Path) -> None:
         _validate_simulator(raw["simulator"], path)
     if "receiver" in raw:
         _validate_receiver(raw["receiver"], path)
+    if "storage" in raw:
+        _validate_storage(raw["storage"], path)
 
 
 def _validate_simulator(section: Any, path: Path) -> None:
@@ -216,6 +219,33 @@ def _validate_receiver(section: Any, path: Path) -> None:
     )
     _check_number(
         section, "panel_interval_s", path, "receiver", minimum=0, allow_equal=False
+    )
+
+
+def _validate_storage(section: Any, path: Path) -> None:
+    """Sprawdza opcjonalne ustawienia zapisu do bazy.
+
+    source trafia do kolumny measurements.source i opisuje pochodzenie danych.
+    attach_position_max_age_s = 0 wyłącza przypisywanie ostatniej pozycji GPS
+    do pomiaru głębokości; wartość dodatnia to maksymalny wiek pozycji
+    w sekundach.
+    """
+    if not isinstance(section, dict):
+        raise SettingsError(f"{path}: sekcja 'storage' musi być obiektem JSON")
+
+    if "source" in section:
+        source = section["source"]
+        if not isinstance(source, str) or not source.strip():
+            raise SettingsError(
+                f"{path}: storage.source musi być niepustym tekstem"
+            )
+
+    _check_number(
+        section,
+        "attach_position_max_age_s",
+        path,
+        "storage",
+        minimum=0,
     )
 
 

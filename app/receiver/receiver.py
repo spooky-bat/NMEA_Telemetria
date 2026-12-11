@@ -1,9 +1,10 @@
 """
 Module: receiver.py
-Version: 0.2.0
-Description: Samodzielny program odbiornika. Koordynuje pracę serwera TCP,
-składa strumień bajtów w zdania NMEA, parsuje je i pokazuje na bieżąco stan
-pracy w terminalu. Nie zapisuje jeszcze danych do bazy - to etap 6.
+Version: 0.3.0
+Description: Samodzielny program odbiornika. Koordynuje serwer TCP, framer,
+parser, normalizator i zapis do SQLite, a na bieżąco pokazuje stan pracy.
+Nie tworzy żadnych danych samodzielnie - zapisuje tylko to, co przyszło
+z sieci, wraz z informacją, jak zostało zinterpretowane.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import argparse
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Dołączenie katalogu app/ do ścieżki importów. Dzięki temu program działa
@@ -23,6 +25,13 @@ if str(APP_DIR) not in sys.path:
 
 from common.config import SettingsError, load_settings  # noqa: E402
 from common.logging_setup import setup_logging, use_utf8_output  # noqa: E402
+from common.records import (  # noqa: E402
+    PARSE_STATUS_CHECKSUM_ERROR,
+    PARSE_STATUS_MALFORMED,
+    PARSE_STATUS_OK,
+    PARSE_STATUS_UNSUPPORTED,
+    MeasurementRecord,
+)
 from common.shutdown import (  # noqa: E402
     ShutdownFlag,
     install_shutdown_handlers,
@@ -50,7 +59,9 @@ from receiver.nmea_parser import (  # noqa: E402
     UnsupportedSentence,
     decode_sentence,
     parse_sentence,
+    peek_sentence_type,
 )
+from receiver.normalizer import Normalizer, make_raw_message  # noqa: E402
 from receiver.receiver_config import ReceiverConfig  # noqa: E402
 from receiver.stream_framer import StreamFramer  # noqa: E402
 from receiver.tcp_server import (  # noqa: E402
@@ -59,9 +70,14 @@ from receiver.tcp_server import (  # noqa: E402
     TcpTransportError,
     describe_endpoint,
 )
+from storage.database_writer import (  # noqa: E402
+    DatabaseWriter,
+    StorageError,
+)
+from storage.storage_config import StorageConfig  # noqa: E402
 
 # Wersja prezentowana w panelu programu. Odpowiada wersji tego pliku.
-PROGRAM_VERSION = "v0.2.0"
+PROGRAM_VERSION = "v0.3.0"
 
 # Co ile sekund zapisujemy do logu podsumowanie liczników. Panel w terminalu
 # odświeża się znacznie częściej, ale plik nie powinien rosnąć bez potrzeby.
@@ -82,8 +98,8 @@ class ReceiverMetrics:
     """Liczniki i stan jednej sesji odbiornika.
 
     Wszystkie wartości zmieniają się wyłącznie na podstawie realnych zdarzeń:
-    przyjętego połączenia, odebranej porcji, złożonego zdania, błędu. Panel nie
-    może pokazywać ruchu, którego nie było.
+    przyjętego połączenia, odebranej porcji, złożonego zdania, udanego zapisu.
+    Panel nie może pokazywać ruchu, którego nie było.
     """
 
     started_at: float = field(default_factory=time.monotonic)
@@ -103,6 +119,10 @@ class ReceiverMetrics:
     malformed: int = 0
     stream_discarded_bytes: int = 0
     stream_oversized: int = 0
+    storage_enabled: bool = False
+    raw_saved: int = 0
+    measurements_saved: int = 0
+    store_errors: int = 0
     last_chunk: bytes = b""
     last_sentence: str = ""
     last_reading: str = ""
@@ -115,7 +135,7 @@ class ReceiverMetrics:
 
     @property
     def data_errors(self) -> int:
-        """Zwraca sumę błędów danych: sumy kontrolnej, pól i nieznanych typów."""
+        """Zwraca sumę błędów danych: sumy kontrolnej, pól, nieznanych typów."""
         return (
             self.checksum_errors
             + self.field_errors
@@ -148,11 +168,11 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     """Czyta argumenty wiersza poleceń.
 
     --host i --port pozwalają uruchomić odbiornik na innym porcie niż
-    zapisany w settings.json, np. gdy port 5000 jest już zajęty albo gdy
-    chcemy puścić obok siebie dwie instancje testowe.
+    zapisany w settings.json. --database wskazuje inny plik bazy, co jest
+    przydatne w testach, żeby nie mieszać danych z codzienną bazą.
     """
     parser = argparse.ArgumentParser(
-        description="Odbiornik TCP z framerem i parserem NMEA 0183."
+        description="Odbiornik TCP z framerem, parserem i zapisem do SQLite."
     )
     parser.add_argument(
         "--host",
@@ -165,12 +185,15 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="PORT",
         help="Port nasłuchu; domyślnie wartość z config/settings.json",
     )
+    parser.add_argument(
+        "--database",
+        metavar="SCIEZKA",
+        help="Plik bazy SQLite; domyślnie database.path z config/settings.json",
+    )
     return parser.parse_args(argv)
 
 
-def describe_reading(
-    sentence_type: str, data: DecodedSentence
-) -> str:
+def describe_reading(sentence_type: str, data: DecodedSentence) -> str:
     """Buduje krótki, czytelny opis zdekodowanego zdania do panelu.
 
     Opis powstaje wyłącznie z wartości, które naprawdę były w zdaniu. Brak
@@ -200,64 +223,115 @@ def handle_sentence(
     sentence: str,
     metrics: ReceiverMetrics,
     logger,
+    received_at: datetime | None = None,
+    normalizer: Normalizer | None = None,
+    writer: DatabaseWriter | None = None,
 ) -> None:
-    """Przetwarza jedno kompletne zdanie i aktualizuje liczniki.
+    """Przetwarza jedno kompletne zdanie, aktualizuje liczniki i zapisuje je.
 
-    Wydzielone z pętli odbiornika, żeby dało się to sprawdzić w teście bez
-    gniazda: funkcja nie wie, skąd przyszło zdanie, i nie wysyła nic z powrotem.
+    Każde zdanie - także błędne - trafia do raw_messages, żeby dało się później
+    porównać surowy tekst z wynikiem parsowania. Pomiar do measurements idzie
+    tylko wtedy, gdy zdanie jest poprawne i obsługiwane. Writer i normalizer są
+    opcjonalne, dzięki czemu funkcję można testować bez bazy.
     """
+    if received_at is None:
+        received_at = datetime.now(timezone.utc)
+
     metrics.sentences += 1
     metrics.last_sentence = sentence
+
+    sentence_type = peek_sentence_type(sentence)
+    checksum_ok: bool | None = None
+    status = PARSE_STATUS_OK
+    detail: str | None = None
+    measurement: MeasurementRecord | None = None
 
     try:
         parsed = parse_sentence(sentence)
     except ChecksumError as error:
         metrics.checksum_errors += 1
+        status = PARSE_STATUS_CHECKSUM_ERROR
+        checksum_ok = False
+        detail = str(error)
         logger.warning(
             "Błędna suma kontrolna (%s zamiast %s): %s",
             error.actual,
             error.expected,
             escape_preview(sentence.encode("latin-1"), 120),
         )
-        return
     except ParseError as error:
         metrics.malformed += 1
+        status = PARSE_STATUS_MALFORMED
+        detail = str(error)
         logger.warning(
             "Niepoprawne zdanie (%s): %s",
             error,
             escape_preview(sentence.encode("latin-1"), 120),
         )
+    else:
+        sentence_type = parsed.sentence_type
+        checksum_ok = True
+
+        try:
+            data = decode_sentence(parsed)
+        except UnsupportedSentence as error:
+            # Nieznany typ to nie błąd transmisji, tylko zdanie spoza prototypu.
+            metrics.unsupported += 1
+            status = PARSE_STATUS_UNSUPPORTED
+            detail = str(error)
+            logger.debug("Pominięto nieobsługiwany typ %s", error.sentence_type)
+        except FieldError as error:
+            metrics.field_errors += 1
+            status = PARSE_STATUS_MALFORMED
+            detail = str(error)
+            logger.warning("Błąd pola w %s: %s", parsed.sentence_type, error)
+        else:
+            _count_decoded(data, metrics)
+            metrics.last_reading = describe_reading(
+                parsed.sentence_type, data
+            )
+            logger.debug(
+                "Zdanie %s z talkera %s: %s",
+                parsed.sentence_type,
+                parsed.talker,
+                metrics.last_reading,
+            )
+
+            if normalizer is not None:
+                measurement = normalizer.normalize(parsed, data, received_at)
+
+    if writer is None:
         return
+
+    raw = make_raw_message(
+        sentence=sentence,
+        received_at=received_at,
+        sentence_type=sentence_type,
+        checksum_ok=checksum_ok,
+        parse_status=status,
+        error_detail=detail,
+    )
 
     try:
-        data = decode_sentence(parsed)
-    except UnsupportedSentence as error:
-        # Nieznany typ to nie błąd transmisji, tylko zdanie spoza prototypu.
-        # Logujemy na DEBUG poziomie, żeby multiplexer z RMC nie zalewał logu.
-        metrics.unsupported += 1
-        logger.debug("Pominięto nieobsługiwany typ %s", error.sentence_type)
-        return
-    except FieldError as error:
-        metrics.field_errors += 1
-        logger.warning(
-            "Błąd pola w %s: %s", parsed.sentence_type, error
-        )
+        writer.save(raw, measurement)
+    except StorageError as error:
+        metrics.store_errors += 1
+        logger.error("Nie udało się zapisać zdania do bazy: %s", error)
         return
 
+    metrics.raw_saved += 1
+    if measurement is not None:
+        metrics.measurements_saved += 1
+
+
+def _count_decoded(data: DecodedSentence, metrics: ReceiverMetrics) -> None:
+    """Zwiększa licznik właściwego typu na podstawie zdekodowanego rekordu."""
     if isinstance(data, GgaData):
         metrics.gga_count += 1
     elif isinstance(data, DptData):
         metrics.dpt_count += 1
     elif isinstance(data, DbtData):
         metrics.dbt_count += 1
-
-    metrics.last_reading = describe_reading(parsed.sentence_type, data)
-    logger.debug(
-        "Zdanie %s z talkera %s: %s",
-        parsed.sentence_type,
-        parsed.talker,
-        metrics.last_reading,
-    )
 
 
 def build_status_panel(
@@ -281,7 +355,9 @@ def build_status_panel(
     )
 
     sentence_preview = (
-        escape_preview(metrics.last_sentence.encode("latin-1"), SENTENCE_PREVIEW_CHARS)
+        escape_preview(
+            metrics.last_sentence.encode("latin-1"), SENTENCE_PREVIEW_CHARS
+        )
         if metrics.last_sentence
         else "-"
     )
@@ -290,6 +366,15 @@ def build_status_panel(
         if metrics.last_reading
         else "-"
     )
+
+    if metrics.storage_enabled:
+        storage_text = (
+            f"{format_count(metrics.measurements_saved)} pomiarów / "
+            f"{format_count(metrics.raw_saved)} ramek "
+            f"(błędy: {format_count(metrics.store_errors)})"
+        )
+    else:
+        storage_text = "wyłączony"
 
     rows: list[tuple[str, str] | str | None] = [
         ("STATUS", metrics.status),
@@ -316,6 +401,7 @@ def build_status_panel(
             f"DPT {format_count(metrics.dpt_count)} / "
             f"DBT {format_count(metrics.dbt_count)})",
         ),
+        ("ZAPIS", storage_text),
         (
             "BLEDY",
             f"{format_count(metrics.errors + metrics.data_errors)} "
@@ -345,13 +431,14 @@ def build_status_panel(
 def log_summary(logger, metrics: ReceiverMetrics) -> None:
     """Zapisuje do pliku okresowy stan liczników.
 
-    Dzięki temu po fakcie można sprawdzić, czy transmisja rzeczywiście
-    trwała, nawet gdy nikt nie patrzył na terminal.
+    Dzięki temu po fakcie można sprawdzić, czy transmisja i zapis rzeczywiście
+    trwały, nawet gdy nikt nie patrzył na terminal.
     """
     logger.info(
         "Podsumowanie: status=%s polaczenia=%d porcje=%d bajty=%d zdania=%d "
         "(GGA=%d DPT=%d DBT=%d) bledy=%d [suma=%d pola=%d nieznane=%d "
-        "zle_zdania=%d] smieci=%d B czas=%s",
+        "zle_zdania=%d] smieci=%d B zapis=%d pomiarow/%d ramek bledy_zapisu=%d "
+        "czas=%s",
         metrics.status,
         metrics.connections,
         metrics.chunks,
@@ -366,6 +453,9 @@ def log_summary(logger, metrics: ReceiverMetrics) -> None:
         metrics.unsupported,
         metrics.malformed,
         metrics.stream_discarded_bytes,
+        metrics.measurements_saved,
+        metrics.raw_saved,
+        metrics.store_errors,
         format_duration(metrics.uptime),
     )
 
@@ -380,8 +470,10 @@ def run_receiver(
     host: str,
     port: int,
     panel_interval_s: float,
+    normalizer: Normalizer | None = None,
+    writer: DatabaseWriter | None = None,
 ) -> None:
-    """Główna pętla odbiornika: nasłuch, odbiór, ramkowanie, parsowanie, panel.
+    """Główna pętla odbiornika: nasłuch, odbiór, parsowanie, zapis, panel.
 
     Pętla nie kończy się przy rozłączeniu klienta - wraca do nasłuchu, żeby
     symulator mógł połączyć się ponownie. Wyjście następuje tylko po żądaniu
@@ -420,9 +512,11 @@ def run_receiver(
                     continue
 
                 connection, peer_address = accepted
-                # Bufor poprzedniej sesji nie może wejść w skład pierwszego
-                # zdania nowego klienta.
+                # Bufor i pozycja poprzedniej sesji nie mogą wejść w skład
+                # danych nowego klienta.
                 framer.reset_buffer()
+                if normalizer is not None:
+                    normalizer.tracker.reset()
                 metrics.mark_connected(peer_address)
                 logger.info("Połączenie przyjęte od %s", metrics.peer)
                 continue
@@ -459,7 +553,14 @@ def run_receiver(
             # Framer może zwrócić zero, jedno albo wiele zdań - TCP nie
             # gwarantuje, że granica odczytu pokrywa się z granicą zdania.
             for sentence in framer.feed(payload):
-                handle_sentence(sentence, metrics, logger)
+                handle_sentence(
+                    sentence,
+                    metrics,
+                    logger,
+                    received_at=datetime.now(timezone.utc),
+                    normalizer=normalizer,
+                    writer=writer,
+                )
 
             refresh_stream_stats()
     finally:
@@ -487,9 +588,16 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         config = ReceiverConfig.from_settings(settings)
+        storage_config = StorageConfig.from_settings(settings)
     except (KeyError, TypeError, ValueError) as error:
         logger.error("Niepoprawna konfiguracja odbiornika: %s", error)
         return 1
+
+    database_path = (
+        Path(arguments.database)
+        if arguments.database
+        else storage_config.database_path
+    )
 
     host = arguments.host or config.host
     port = arguments.port if arguments.port is not None else config.port
@@ -497,62 +605,76 @@ def main(argv: list[str] | None = None) -> int:
     stop = ShutdownFlag()
     install_shutdown_handlers(stop)
 
-    server = TcpServer(host, port, chunk_size=config.chunk_size)
+    normalizer = Normalizer(
+        storage_config.source, storage_config.attach_position_max_age_s
+    )
+    writer = DatabaseWriter(database_path)
     try:
-        bound_host, bound_port = server.start()
-    except OSError as error:
-        # Logger konsoli ma próg WARNING, więc ten komunikat trafi też na ekran.
-        # Nie dublujemy go osobnym printem - jeden czytelny błąd wystarczy.
-        logger.error(
-            "Nie można otworzyć portu %s:%s - %s", host, port, error
-        )
+        writer.open()
+    except StorageError as error:
+        logger.error("%s", error)
         return 1
 
-    logger.info(
-        "Odbiornik nasłuchuje na %s:%s (protokół %s)",
-        bound_host,
-        bound_port,
-        config.protocol,
-    )
-
-    metrics = ReceiverMetrics()
-    framer = StreamFramer()
-
-    # W prawdziwym terminalu panel może migać co pół sekundy. Przy wyjściu
-    # przekierowanym do pliku lub rury zwalniamy tempo, żeby nie produkować
-    # setek kilobajtów tekstu bez potrzeby.
-    panel_interval_s = (
-        config.panel_interval_s
-        if is_interactive()
-        else max(config.panel_interval_s, REDIRECTED_PANEL_INTERVAL_S)
-    )
-
+    server = TcpServer(host, port, chunk_size=config.chunk_size)
     try:
-        run_receiver(
-            server,
-            framer,
-            config,
-            metrics,
-            stop,
-            logger,
+        try:
+            bound_host, bound_port = server.start()
+        except OSError as error:
+            # Logger konsoli ma próg WARNING, więc komunikat trafi też na ekran.
+            logger.error(
+                "Nie można otworzyć portu %s:%s - %s", host, port, error
+            )
+            return 1
+
+        logger.info(
+            "Odbiornik nasłuchuje na %s:%s (protokół %s), zapis do %s",
             bound_host,
             bound_port,
-            panel_interval_s,
+            config.protocol,
+            database_path,
         )
-    except KeyboardInterrupt:
-        # Zabezpieczenie na wypadek, gdyby handler sygnału nie zdążył zadziałać.
-        stop.request()
 
-    metrics.stream_discarded_bytes = framer.stats.discarded_bytes
-    metrics.stream_oversized = framer.stats.oversized_sentences
-    metrics.status = "STOPPED"
-    clear_screen()
-    print_panel(build_status_panel(metrics, config, bound_host, bound_port))
-    print("Odbiornik zakończył pracę.")
+        metrics = ReceiverMetrics(storage_enabled=True)
 
-    log_summary(logger, metrics)
-    logger.info("Odbiornik zatrzymany")
-    return 0
+        # W prawdziwym terminalu panel może migać co pół sekundy. Przy wyjściu
+        # przekierowanym do pliku lub rury zwalniamy tempo, żeby nie produkować
+        # setek kilobajtów tekstu bez potrzeby.
+        panel_interval_s = (
+            config.panel_interval_s
+            if is_interactive()
+            else max(config.panel_interval_s, REDIRECTED_PANEL_INTERVAL_S)
+        )
+
+        try:
+            run_receiver(
+                server,
+                StreamFramer(),
+                config,
+                metrics,
+                stop,
+                logger,
+                bound_host,
+                bound_port,
+                panel_interval_s,
+                normalizer=normalizer,
+                writer=writer,
+            )
+        except KeyboardInterrupt:
+            # Zabezpieczenie, gdyby handler sygnału nie zdążył zadziałać.
+            stop.request()
+
+        metrics.status = "STOPPED"
+        clear_screen()
+        print_panel(
+            build_status_panel(metrics, config, bound_host, bound_port)
+        )
+        print("Odbiornik zakończył pracę.")
+
+        log_summary(logger, metrics)
+        logger.info("Odbiornik zatrzymany")
+        return 0
+    finally:
+        writer.close()
 
 
 if __name__ == "__main__":

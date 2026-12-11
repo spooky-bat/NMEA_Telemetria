@@ -1,6 +1,6 @@
 """
 Module: nmea_parser.py
-Version: 0.1.0
+Version: 0.2.0
 Description: Parser pojedynczego zdania NMEA 0183. Sprawdza budowę i sumę
 kontrolną, rozpoznaje talker i typ zdania, a następnie dekoduje GGA, DPT i DBT
 do typowanych rekordów. Nie zna sieci, framera ani bazy danych.
@@ -166,6 +166,26 @@ def parse_sentence(line: str) -> ParsedSentence:
         fields=fields,
         checksum=checksum_text.upper(),
     )
+
+
+def peek_sentence_type(text: str) -> str | None:
+    """Odczytuje typ zdania bez weryfikacji sumy kontrolnej.
+
+    Potrzebne, żeby zapisać w raw_messages typ także dla zdania z błędną sumą
+    kontrolną - wtedy diagnostyka widzi, czego dotyczyła uszkodzona ramka.
+    Funkcja niczego nie zgłasza: gdy nazwa nie wygląda jak NMEA, zwraca None.
+    """
+    candidate = text.rstrip("\r\n")
+
+    if not candidate.startswith("$"):
+        return None
+
+    name = candidate[1:].split(",", 1)[0].split("*", 1)[0]
+
+    if len(name) != 5 or not name.isascii() or not name.isalpha():
+        return None
+
+    return name[2:5].upper()
 
 
 def decode_sentence(parsed: ParsedSentence) -> DecodedSentence:
