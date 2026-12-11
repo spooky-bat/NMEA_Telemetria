@@ -8,6 +8,7 @@
     "path": "data/bathymetry.db"
   },
   "logging": {
-    "level": "INFO"
+    "level": "INFO",
+    "directory": "logs"
   }
 }
