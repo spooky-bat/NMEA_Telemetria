@@ -9,7 +9,9 @@ normalizuje i zapisuje do SQLite, a narzędzia pokazują dane i robią spójne
 kopie zapasowe. Zostały tylko elementy spoza planu (np. UDP/COM).
 
 Ściągawka standardu NMEA (pola zdań, checksum, współrzędne, mapowanie na bazę)
-znajduje się w [`docs/nmea_reference.md`](docs/nmea_reference.md).
+znajduje się w [`docs/nmea_reference.md`](docs/nmea_reference.md). Opis modułów,
+przepływu danych i pełnej struktury bazy (tabele, kolumny, zapytania pod
+wizualizer) jest w [`docs/system_overview.md`](docs/system_overview.md).
 
 ## Wymagania
 
@@ -49,7 +51,8 @@ app/
 ├── config/
 │   └── settings.json
 ├── docs/
-│   └── nmea_reference.md  # ściągawka NMEA: GGA, DPT, DBT, checksum
+│   ├── nmea_reference.md  # ściągawka NMEA: GGA, DPT, DBT, checksum
+│   └── system_overview.md # przegląd systemu i struktura bazy pod wizualizer
 ├── data/               # baza SQLite + kopie zapasowe (poza repo)
 ├── logs/               # pliki logów (poza repo)
 ├── requirements.txt

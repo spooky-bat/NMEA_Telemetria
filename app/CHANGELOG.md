@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1] - 2026-12-11
+
+### Added
+- `docs/system_overview.md` - przegląd gotowych modułów, przepływ danych,
+  uruchamianie oraz pełny opis struktury bazy: tabele, kolumny, indeksy,
+  statusy, zasady zapisu i gotowe zapytania SQL pod wizualizer.
+- Odnośnik do nowego dokumentu w `README.md`.
+
 ## [0.7.0] - 2026-12-11
 
 ### Added
