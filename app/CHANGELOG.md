@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.3.0] - 2026-12-11
+
+### Added
+- `common/terminal.py` - panele ASCII o stałej szerokości, formatowanie
+  liczników i czasu pracy, podgląd bajtów z oznaczeniami `\r\n` oraz wskaźnik
+  aktywności TX/RX gaśnie po braku ruchu.
+- `common/shutdown.py` - wspólna flaga zatrzymania i obsługa Ctrl+C, SIGTERM
+  oraz SIGBREAK, a także przerywalne oczekiwanie dla pętli programów.
+- `receiver/tcp_server.py` - serwer TCP: nasłuch, przyjmowanie jednego
+  połączenia, odbiór porcji z timeoutem, wykrywanie rozłączenia klienta.
+  Na Windows używa `SO_EXCLUSIVEADDRUSE`, żeby drugi proces nie zajął portu.
+- `receiver/receiver.py` - samodzielny odbiornik: pętla nasłuchu, liczniki
+  połączeń, porcji i bajtów, panel statusu, powrót do nasłuchu po rozłączeniu.
+- `simulator/simulator.py` - samodzielny nadajnik TCP: łączenie, wysyłka
+  porcji testowych, automatyczne ponawianie połączenia, panel statusu.
+- `receiver/receiver_config.py` i `simulator/simulator_config.py` - typowane
+  obiekty konfiguracji budowane z `config/settings.json`.
+- Parametry `--host`, `--port`, `--interval`, `--frames` w programach.
+
+### Changed
+- `common/config.py` 0.2.0 - walidacja opcjonalnych sekcji `simulator`
+  i `receiver` (typy, zakresy, odrzucanie wartości logicznych w polach liczbowych).
+- `common/logging_setup.py` 0.2.0 - parametr `console_level`, dzięki któremu
+  programy z panelem wysyłają INFO tylko do pliku.
+- `config/settings.json` - dodano sekcje `simulator` i `receiver`.
+- `README.md` - opis uruchamiania odbiornika i symulatora oraz zachowania
+  przy przekierowanym wyjściu.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

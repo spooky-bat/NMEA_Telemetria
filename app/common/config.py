@@ -1,8 +1,9 @@
 """
 Module: config.py
-Version: 0.1.0
+Version: 0.2.0
 Description: Wspólny loader konfiguracji. Czyta config/settings.json, sprawdza
-poprawność wartości i rozwiązuje ścieżki względne na katalog aplikacji.
+poprawność wartości, w tym opcjonalnych sekcji simulator i receiver, oraz
+rozwiązuje ścieżki względne na katalog aplikacji.
 """
 
 from __future__ import annotations
@@ -147,6 +148,109 @@ def _validate(raw: dict[str, Any], path: Path) -> None:
     directory = logging_section.get("directory", "logs")
     if not isinstance(directory, str) or not directory.strip():
         raise SettingsError(f"{path}: logging.directory musi być niepustym tekstem")
+
+    # Sekcje simulator i receiver są opcjonalne. Gdy ich nie ma, programy
+    # korzystają z wartości domyślnych zapisanych w swoich modułach _config.
+    if "simulator" in raw:
+        _validate_simulator(raw["simulator"], path)
+    if "receiver" in raw:
+        _validate_receiver(raw["receiver"], path)
+
+
+def _validate_simulator(section: Any, path: Path) -> None:
+    """Sprawdza opcjonalne ustawienia symulatora.
+
+    interval_ms decyduje o tempie transmisji, a wartości timeoutów o tym, jak
+    szybko program zauważy brak odbiornika i podejmie ponowną próbę.
+    """
+    if not isinstance(section, dict):
+        raise SettingsError(f"{path}: sekcja 'simulator' musi być obiektem JSON")
+
+    _check_number(section, "interval_ms", path, "simulator", minimum=1, allow_equal=True)
+    _check_number(
+        section, "connect_timeout_s", path, "simulator", minimum=0, allow_equal=False
+    )
+    _check_number(
+        section, "reconnect_delay_s", path, "simulator", minimum=0, allow_equal=True
+    )
+
+
+def _validate_receiver(section: Any, path: Path) -> None:
+    """Sprawdza opcjonalne ustawienia odbiornika.
+
+    chunk_size ogranicza rozmiar jednej porcji odczytu, a socket_timeout_s
+    jest zarazem tempem odświeżania panelu, gdy nie płyną żadne dane.
+    """
+    if not isinstance(section, dict):
+        raise SettingsError(f"{path}: sekcja 'receiver' musi być obiektem JSON")
+
+    _check_integer(section, "chunk_size", path, "receiver", minimum=1)
+    _check_number(
+        section, "socket_timeout_s", path, "receiver", minimum=0, allow_equal=False
+    )
+    _check_number(
+        section, "panel_interval_s", path, "receiver", minimum=0, allow_equal=False
+    )
+
+
+def _check_integer(
+    section: dict[str, Any],
+    key: str,
+    path: Path,
+    section_name: str,
+    minimum: int,
+) -> None:
+    """Sprawdza, czy opcjonalny klucz jest liczbą całkowitą z dolnym zakresem.
+
+    chunk_size trafia bezpośrednio do recv, więc wartość zmiennoprzecinkowa
+    byłaby cichym zaokrągleniem - lepiej odrzucić ją na etapie konfiguracji.
+    Brak klucza jest poprawny: program użyje wtedy wartości domyślnej.
+    """
+    if key not in section:
+        return
+
+    value = section[key]
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise SettingsError(
+            f"{path}: {section_name}.{key} musi być liczbą całkowitą"
+        )
+    if value < minimum:
+        raise SettingsError(
+            f"{path}: {section_name}.{key} musi być >= {minimum}"
+        )
+
+
+def _check_number(
+    section: dict[str, Any],
+    key: str,
+    path: Path,
+    section_name: str,
+    minimum: float,
+    allow_equal: bool,
+) -> None:
+    """Sprawdza, czy opcjonalny klucz liczbowy ma poprawną wartość.
+
+    Wartość bool jest w Pythonie podtypem int, dlatego odrzucamy ją jawnie -
+    wpis "true" w polu liczbowym to zawsze pomyłka w konfiguracji.
+    Brak klucza jest poprawny: program użyje wtedy wartości domyślnej.
+    """
+    if key not in section:
+        return
+
+    value = section[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise SettingsError(f"{path}: {section_name}.{key} musi być liczbą")
+
+    if allow_equal:
+        valid = value >= minimum
+    else:
+        valid = value > minimum
+
+    if not valid:
+        operator = ">=" if allow_equal else ">"
+        raise SettingsError(
+            f"{path}: {section_name}.{key} musi być {operator} {minimum:g}"
+        )
 
 
 def _require_section(raw: dict[str, Any], name: str, path: Path) -> dict[str, Any]:

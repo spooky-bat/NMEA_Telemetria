@@ -1,8 +1,9 @@
 """
 Module: logging_setup.py
-Version: 0.1.0
+Version: 0.2.0
 Description: Wspólna konfiguracja logowania. Każdy program dostaje logger,
-który pisze jednocześnie do terminala i do pliku w katalogu logs/.
+który pisze jednocześnie do terminala i do pliku w katalogu logs/. Programy
+z panelem statusu mogą podnieść próg logów konsoli, żeby nie zasypywać panelu.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ def setup_logging(
     settings: dict[str, Any] | None = None,
     level: str | None = None,
     log_dir: str | Path | None = None,
+    console_level: str | None = None,
 ) -> logging.Logger:
     """Tworzy i zwraca logger dla jednego programu.
 
@@ -53,11 +55,17 @@ def setup_logging(
     więc każdy program ma osobny plik i nie miesza się z pozostałymi.
     Poziom logowania pochodzi z argumentu, a gdy go brak - z settings.json.
 
+    console_level pozwala podnieść próg tylko dla konsoli. Programy z panelem
+    statusu ustawiają tu WARNING, żeby zwykłe komunikaty INFO trafiały do pliku
+    i nie rozbijały rysowanego panelu. Do pliku zawsze idzie poziom DEBUG.
+
     Powtórne wywołanie z tą samą nazwą czyści poprzednie handlery. Dzięki temu
     program uruchamiany w pętli nie dubluje wpisów w konsoli i w pliku.
     """
     if level is None:
         level = settings["logging"]["level"] if settings else "INFO"
+
+    terminal_level = console_level or level
 
     if log_dir is None:
         log_dir = get_log_directory(settings) if settings else Path("logs")
@@ -78,7 +86,7 @@ def setup_logging(
     # i wydruki programu trafiają do tego samego strumienia i zachowują kolejność
     # w terminalu - bez przeskakiwania banera nad komunikatami.
     console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(level.upper())
+    console_handler.setLevel(terminal_level.upper())
     console_handler.setFormatter(logging.Formatter(CONSOLE_FORMAT, CONSOLE_DATE_FORMAT))
     logger.addHandler(console_handler)
 
