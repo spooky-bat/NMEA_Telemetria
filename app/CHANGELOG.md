@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.19.1] - 2026-12-11
+
+### Docs
+- `README.md` w katalogu głównym repozytorium - krótki opis prototypu dla
+  GitHuba: ASCII-baner, przepływ danych, szybki start, struktura i ograniczenia.
+
 ## [0.19.0] - 2026-12-11
 
 ### Added
