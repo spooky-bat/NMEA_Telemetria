@@ -214,6 +214,8 @@ Nie pomijaj aktualizacji wersji nawet przy niewielkich poprawkach.
 - Pisz czytelny kod zgodny z aktualnymi dobrymi praktykami Pythona.
 - Stosuj jednoznaczne nazwy funkcji, klas i zmiennych.
 - Dodawaj komentarze wyjaśniające ważniejsze decyzje i mechanizmy działania.
+- Język kodu i języka komentarzy nie mieszaj: nazwy zmiennych, funkcji, klas, stałych i plików są po angielsku, natomiast komentarze i docstringi są po polsku.
+- Opisuj komentarzem każdą funkcję i metodę: za co odpowiada i co zwraca. Plik może być przez to bardziej "gadatlwy" — to jest zamierzone, właściciel projektu czyta kod, nie diff.
 - Stosuj type hints tam, gdzie poprawiają czytelność.
 - Obsługuj błędy komunikacji, parsowania i zapisu danych.
 - Nie ignoruj wyjątków i nie ukrywaj błędów.
@@ -248,3 +250,33 @@ Tworzysz prototyp, który ma być zrozumiały, rzeczywiście działający i moż
 Nie chodzi o napisanie jak największej ilości kodu. Chodzi o zbudowanie poprawnego przepływu danych, w którym każdy element ma określoną funkcję, a użytkownik rozumie, jak współpracują ze sobą poszczególne części systemu.
 
 Każdy element musi być możliwy do przetestowania, a jego działanie powinno być widoczne i zrozumiałe dla użytkownika.
+
+## 11. Wersjonowanie pracy i commity
+
+Agent nie wykonuje commitów z własnej inicjatywy.
+
+Po zakończeniu spójnego zestawu zmian agent zatrzymuje pracę, zgłasza „commit gotowy" i wymienia zmienione pliki. Użytkownik sam sprawdza diff w podglądzie zmian. Podsumowanie zmian agent przygotowuje tylko na wyraźną prośbę. Commit wykonuje agent wyłącznie wtedy, gdy użytkownik o to poprosi — stopniowo, gdy nabierze zaufania do jakości zmian.
+
+### 11.1. Nazewnictwo commitów
+
+Każdy commit ma kod projektu, numer etapu i numer kolejny w obrębie etapu:
+
+```text
+NMEA-<etap><numer> <typ>: <opis po polsku>
+```
+
+Przykłady:
+
+```text
+NMEA-001 chore: struktura app i konfiguracja projektu
+NMEA-101 feat: loader settings.json i system logowania
+NMEA-201 feat: schema.sql, init_database i database_viewer
+```
+
+- `NMEA-` — stały prefiks projektu.
+- pierwsza cyfra po myślniku — numer etapu z `PLAN.md`: `0` szkielet, `1` konfiguracja i logowanie, `2` baza danych, `3` transmisja TCP, `4` generator NMEA, `5` ramkowanie i parser, `6` normalizacja i zapis, `7` diagnostyka i kopie zapasowe, `8` narzędzia, `9` zmiany poza planem (konfiguracja repo, agenci, porządki).
+- dwie kolejne cyfry — kolejny commit w obrębie etapu, od `01`.
+- typ zmiany: `feat`, `fix`, `docs`, `chore`, `test` albo `refactor`.
+- opis po polsku, krótki, w trybie oznajmującym.
+
+Numer kolejny agent ustala sam: sprawdza `git log --oneline`, bierze najwyższy numer w danym etapie i dodaje jeden. Kod proponuje użytkownikowi przed komunikatem „commit gotowy" w osobnej linii, np. `Proponowany commit: NMEA-201 feat: ...`.

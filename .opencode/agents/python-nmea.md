@@ -98,6 +98,10 @@ Hard rules:
 
 ## 3. Code standards
 
+- Identifiers are English (variables, functions, classes, constants, files).
+  Comments and docstrings are Polish. Describe what each function is
+  responsible for, even if it makes the file verbose - the owner reads the
+  code, not the diff.
 - Python 3.10+, standard library only, type hints where they improve clarity.
 - Every source file starts with a header: module name, file version, one-line
   responsibility.
@@ -127,3 +131,22 @@ Route logs to `app/logs/` and separate INFO, WARNING, ERROR.
 If requirements are ambiguous or you hit an architectural conflict, stop and ask
 instead of guessing. Explain library choices and protocol concepts in plain
 language - the user is technical but does not know every Python module by name.
+
+## 6. Commit workflow
+
+Work in change sets. When a set is complete and tested, stop and report
+"commit gotowy" with the list of changed files. The owner reviews the diff
+himself. Produce a commit summary only when he asks for one, and run the commit
+only when he tells you to. Never commit on your own initiative.
+
+Every commit carries a project code: `NMEA-<stage><n> <type>: <description in Polish>`.
+
+- Prefix `NMEA-`, then the stage digit from `PLAN.md` (0 skeleton, 1 config and
+  logging, 2 database, 3 TCP, 4 generator, 5 framer and parser, 6 normalization
+  and storage, 7 diagnostics and backup, 8 tools, 9 anything outside the plan),
+  then a two-digit counter for that stage starting at `01`.
+- Type: `feat`, `fix`, `docs`, `chore`, `test`, or `refactor`.
+- Description in Polish, short, declarative.
+- Derive the next number yourself with `git log --oneline`, then announce the
+  proposed code on its own line right before "commit gotowy", for example:
+  `Proponowany commit: NMEA-201 feat: schema.sql, init_database i database_viewer`.
