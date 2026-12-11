@@ -1,9 +1,9 @@
 """
 Module: receiver.py
-Version: 0.1.0
+Version: 0.2.0
 Description: Samodzielny program odbiornika. Koordynuje pracę serwera TCP,
-odbiera strumień bajtów, zlicza ruch i pokazuje na bieżąco stan pracy
-w terminalu. Na tym etapie nie parsuje jeszcze NMEA - robi to etap 5.
+składa strumień bajtów w zdania NMEA, parsuje je i pokazuje na bieżąco stan
+pracy w terminalu. Nie zapisuje jeszcze danych do bazy - to etap 6.
 """
 
 from __future__ import annotations
@@ -39,7 +39,20 @@ from common.terminal import (  # noqa: E402
     is_interactive,
     print_panel,
 )
+from receiver.nmea_parser import (  # noqa: E402
+    ChecksumError,
+    DbtData,
+    DecodedSentence,
+    DptData,
+    FieldError,
+    GgaData,
+    ParseError,
+    UnsupportedSentence,
+    decode_sentence,
+    parse_sentence,
+)
 from receiver.receiver_config import ReceiverConfig  # noqa: E402
+from receiver.stream_framer import StreamFramer  # noqa: E402
 from receiver.tcp_server import (  # noqa: E402
     TcpConnectionClosed,
     TcpServer,
@@ -48,7 +61,7 @@ from receiver.tcp_server import (  # noqa: E402
 )
 
 # Wersja prezentowana w panelu programu. Odpowiada wersji tego pliku.
-PROGRAM_VERSION = "v0.1.0"
+PROGRAM_VERSION = "v0.2.0"
 
 # Co ile sekund zapisujemy do logu podsumowanie liczników. Panel w terminalu
 # odświeża się znacznie częściej, ale plik nie powinien rosnąć bez potrzeby.
@@ -59,14 +72,18 @@ SUMMARY_INTERVAL_S = 30.0
 # w podsumowaniach oraz w panelu końcowym.
 REDIRECTED_PANEL_INTERVAL_S = 5.0
 
+# Ile znaków zdania i opisu odczytu mieści się w panelu bez rozjechania ramki.
+SENTENCE_PREVIEW_CHARS = 66
+READING_PREVIEW_CHARS = 62
+
 
 @dataclass
 class ReceiverMetrics:
     """Liczniki i stan jednej sesji odbiornika.
 
     Wszystkie wartości zmieniają się wyłącznie na podstawie realnych zdarzeń:
-    przyjętego połączenia, odebranej porcji, błędu gniazda. Panel nie może
-    pokazywać ruchu, którego nie było.
+    przyjętego połączenia, odebranej porcji, złożonego zdania, błędu. Panel nie
+    może pokazywać ruchu, którego nie było.
     """
 
     started_at: float = field(default_factory=time.monotonic)
@@ -76,13 +93,35 @@ class ReceiverMetrics:
     chunks: int = 0
     bytes_received: int = 0
     errors: int = 0
+    sentences: int = 0
+    gga_count: int = 0
+    dpt_count: int = 0
+    dbt_count: int = 0
+    checksum_errors: int = 0
+    field_errors: int = 0
+    unsupported: int = 0
+    malformed: int = 0
+    stream_discarded_bytes: int = 0
+    stream_oversized: int = 0
     last_chunk: bytes = b""
+    last_sentence: str = ""
+    last_reading: str = ""
     last_chunk_at: float | None = None
 
     @property
     def uptime(self) -> float:
         """Zwraca czas pracy od uruchomienia programu w sekundach."""
         return time.monotonic() - self.started_at
+
+    @property
+    def data_errors(self) -> int:
+        """Zwraca sumę błędów danych: sumy kontrolnej, pól i nieznanych typów."""
+        return (
+            self.checksum_errors
+            + self.field_errors
+            + self.unsupported
+            + self.malformed
+        )
 
     def mark_connected(self, peer_address: tuple) -> None:
         """Rejestruje przyjęcie nowego połączenia i czyści podgląd poprzedniej sesji."""
@@ -113,7 +152,7 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     chcemy puścić obok siebie dwie instancje testowe.
     """
     parser = argparse.ArgumentParser(
-        description="Odbiornik TCP dla prototypu telemetrii NMEA."
+        description="Odbiornik TCP z framerem i parserem NMEA 0183."
     )
     parser.add_argument(
         "--host",
@@ -127,6 +166,98 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         help="Port nasłuchu; domyślnie wartość z config/settings.json",
     )
     return parser.parse_args(argv)
+
+
+def describe_reading(
+    sentence_type: str, data: DecodedSentence
+) -> str:
+    """Buduje krótki, czytelny opis zdekodowanego zdania do panelu.
+
+    Opis powstaje wyłącznie z wartości, które naprawdę były w zdaniu. Brak
+    danych pokazujemy jako '-', żeby nie sugerować zmierzonego zera.
+    """
+    if isinstance(data, GgaData):
+        latitude = "-" if data.latitude is None else f"{data.latitude:.6f}"
+        longitude = "-" if data.longitude is None else f"{data.longitude:.6f}"
+        fix = "-" if data.fix_quality is None else str(data.fix_quality)
+        satellites = "-" if data.satellites is None else str(data.satellites)
+        return f"{sentence_type} poz={latitude},{longitude} fix={fix} sat={satellites}"
+
+    if isinstance(data, DptData):
+        offset = "-" if data.offset_m is None else f"{data.offset_m:.2f} m"
+        return f"{sentence_type} gleb={data.depth_m:.2f} m offset={offset}"
+
+    if isinstance(data, DbtData):
+        return (
+            f"{sentence_type} gleb={data.meters:.2f} m "
+            f"({data.feet:.1f} ft / {data.fathoms:.1f} fm)"
+        )
+
+    return sentence_type
+
+
+def handle_sentence(
+    sentence: str,
+    metrics: ReceiverMetrics,
+    logger,
+) -> None:
+    """Przetwarza jedno kompletne zdanie i aktualizuje liczniki.
+
+    Wydzielone z pętli odbiornika, żeby dało się to sprawdzić w teście bez
+    gniazda: funkcja nie wie, skąd przyszło zdanie, i nie wysyła nic z powrotem.
+    """
+    metrics.sentences += 1
+    metrics.last_sentence = sentence
+
+    try:
+        parsed = parse_sentence(sentence)
+    except ChecksumError as error:
+        metrics.checksum_errors += 1
+        logger.warning(
+            "Błędna suma kontrolna (%s zamiast %s): %s",
+            error.actual,
+            error.expected,
+            escape_preview(sentence.encode("latin-1"), 120),
+        )
+        return
+    except ParseError as error:
+        metrics.malformed += 1
+        logger.warning(
+            "Niepoprawne zdanie (%s): %s",
+            error,
+            escape_preview(sentence.encode("latin-1"), 120),
+        )
+        return
+
+    try:
+        data = decode_sentence(parsed)
+    except UnsupportedSentence as error:
+        # Nieznany typ to nie błąd transmisji, tylko zdanie spoza prototypu.
+        # Logujemy na DEBUG poziomie, żeby multiplexer z RMC nie zalewał logu.
+        metrics.unsupported += 1
+        logger.debug("Pominięto nieobsługiwany typ %s", error.sentence_type)
+        return
+    except FieldError as error:
+        metrics.field_errors += 1
+        logger.warning(
+            "Błąd pola w %s: %s", parsed.sentence_type, error
+        )
+        return
+
+    if isinstance(data, GgaData):
+        metrics.gga_count += 1
+    elif isinstance(data, DptData):
+        metrics.dpt_count += 1
+    elif isinstance(data, DbtData):
+        metrics.dbt_count += 1
+
+    metrics.last_reading = describe_reading(parsed.sentence_type, data)
+    logger.debug(
+        "Zdanie %s z talkera %s: %s",
+        parsed.sentence_type,
+        parsed.talker,
+        metrics.last_reading,
+    )
 
 
 def build_status_panel(
@@ -149,7 +280,16 @@ def build_status_panel(
         else time.monotonic() - metrics.last_chunk_at
     )
 
-    preview = escape_preview(metrics.last_chunk, 60) if metrics.last_chunk else "-"
+    sentence_preview = (
+        escape_preview(metrics.last_sentence.encode("latin-1"), SENTENCE_PREVIEW_CHARS)
+        if metrics.last_sentence
+        else "-"
+    )
+    reading_preview = (
+        metrics.last_reading[:READING_PREVIEW_CHARS]
+        if metrics.last_reading
+        else "-"
+    )
 
     rows: list[tuple[str, str] | str | None] = [
         ("STATUS", metrics.status),
@@ -169,10 +309,30 @@ def build_status_panel(
             f"{format_rate(bytes_per_second, 'B/s')} | "
             f"{format_rate(chunks_per_second, 'porcji/s')}",
         ),
-        ("BLEDY", format_count(metrics.errors)),
+        (
+            "ZDANIA",
+            f"{format_count(metrics.sentences)} "
+            f"(GGA {format_count(metrics.gga_count)} / "
+            f"DPT {format_count(metrics.dpt_count)} / "
+            f"DBT {format_count(metrics.dbt_count)})",
+        ),
+        (
+            "BLEDY",
+            f"{format_count(metrics.errors + metrics.data_errors)} "
+            f"(suma kontrolna: {metrics.checksum_errors}, "
+            f"pola: {metrics.field_errors}, "
+            f"nieznane: {metrics.unsupported + metrics.malformed})",
+        ),
+        (
+            "STRUMIEN",
+            f"śmieci: {format_bytes(metrics.stream_discarded_bytes)} | "
+            f"za długie zdania: {metrics.stream_oversized}",
+        ),
         None,
-        "OSTATNIA ODEBRANA PORCJA:",
-        f"  {preview}",
+        "OSTATNIE ZDANIE:",
+        f"  {sentence_preview}",
+        "OSTATNI ODCZYT:",
+        f"  {reading_preview}",
         None,
         activity_indicator("RX", idle_seconds),
     ]
@@ -189,18 +349,30 @@ def log_summary(logger, metrics: ReceiverMetrics) -> None:
     trwała, nawet gdy nikt nie patrzył na terminal.
     """
     logger.info(
-        "Podsumowanie: status=%s polaczenia=%d porcje=%d bajty=%d bledy=%d czas=%s",
+        "Podsumowanie: status=%s polaczenia=%d porcje=%d bajty=%d zdania=%d "
+        "(GGA=%d DPT=%d DBT=%d) bledy=%d [suma=%d pola=%d nieznane=%d "
+        "zle_zdania=%d] smieci=%d B czas=%s",
         metrics.status,
         metrics.connections,
         metrics.chunks,
         metrics.bytes_received,
-        metrics.errors,
+        metrics.sentences,
+        metrics.gga_count,
+        metrics.dpt_count,
+        metrics.dbt_count,
+        metrics.errors + metrics.data_errors,
+        metrics.checksum_errors,
+        metrics.field_errors,
+        metrics.unsupported,
+        metrics.malformed,
+        metrics.stream_discarded_bytes,
         format_duration(metrics.uptime),
     )
 
 
 def run_receiver(
     server: TcpServer,
+    framer: StreamFramer,
     config: ReceiverConfig,
     metrics: ReceiverMetrics,
     stop: ShutdownFlag,
@@ -209,7 +381,7 @@ def run_receiver(
     port: int,
     panel_interval_s: float,
 ) -> None:
-    """Główna pętla odbiornika: nasłuch, odbiór porcji, odświeżanie panelu.
+    """Główna pętla odbiornika: nasłuch, odbiór, ramkowanie, parsowanie, panel.
 
     Pętla nie kończy się przy rozłączeniu klienta - wraca do nasłuchu, żeby
     symulator mógł połączyć się ponownie. Wyjście następuje tylko po żądaniu
@@ -219,6 +391,12 @@ def run_receiver(
     last_draw = 0.0
     last_summary = time.monotonic()
 
+    def refresh_stream_stats() -> None:
+        """Przepisuje liczniki framera do metryk widocznych w panelu."""
+        stats = framer.stats
+        metrics.stream_discarded_bytes = stats.discarded_bytes
+        metrics.stream_oversized = stats.oversized_sentences
+
     try:
         while not stop.requested:
             now = time.monotonic()
@@ -227,6 +405,7 @@ def run_receiver(
             # panel_interval_s. Przy szybkim strumieniu zapobiega to zalaniu
             # terminala setkami odświeżeń na sekundę.
             if now - last_draw >= panel_interval_s:
+                refresh_stream_stats()
                 clear_screen()
                 print_panel(build_status_panel(metrics, config, host, port))
                 last_draw = now
@@ -241,6 +420,9 @@ def run_receiver(
                     continue
 
                 connection, peer_address = accepted
+                # Bufor poprzedniej sesji nie może wejść w skład pierwszego
+                # zdania nowego klienta.
+                framer.reset_buffer()
                 metrics.mark_connected(peer_address)
                 logger.info("Połączenie przyjęte od %s", metrics.peer)
                 continue
@@ -273,6 +455,13 @@ def run_receiver(
                 metrics.peer,
                 escape_preview(payload, 120),
             )
+
+            # Framer może zwrócić zero, jedno albo wiele zdań - TCP nie
+            # gwarantuje, że granica odczytu pokrywa się z granicą zdania.
+            for sentence in framer.feed(payload):
+                handle_sentence(sentence, metrics, logger)
+
+            refresh_stream_stats()
     finally:
         # Sprzątanie musi wykonać się także przy wyjątku, żeby nie zostawić
         # otwartego gniazda i nie blokować portu przy ponownym uruchomieniu.
@@ -327,6 +516,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     metrics = ReceiverMetrics()
+    framer = StreamFramer()
 
     # W prawdziwym terminalu panel może migać co pół sekundy. Przy wyjściu
     # przekierowanym do pliku lub rury zwalniamy tempo, żeby nie produkować
@@ -340,6 +530,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         run_receiver(
             server,
+            framer,
             config,
             metrics,
             stop,
@@ -352,6 +543,8 @@ def main(argv: list[str] | None = None) -> int:
         # Zabezpieczenie na wypadek, gdyby handler sygnału nie zdążył zadziałać.
         stop.request()
 
+    metrics.stream_discarded_bytes = framer.stats.discarded_bytes
+    metrics.stream_oversized = framer.stats.oversized_sentences
     metrics.status = "STOPPED"
     clear_screen()
     print_panel(build_status_panel(metrics, config, bound_host, bound_port))

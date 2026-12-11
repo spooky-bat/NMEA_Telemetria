@@ -3,10 +3,11 @@
 Prototyp systemu telemetrycznego NMEA 0183: symulator nadajnika, odbiornik TCP,
 parser, normalizacja danych i zapis do SQLite.
 
-**Status:** Etap 4 z `PLAN.md` ukończony - wspólna konfiguracja, logowanie,
-warstwa bazy danych, rzeczywista transmisja TCP oraz generator zdań NMEA 0183
-(GGA, DPT, DBT) z prawdziwymi sumami kontrolnymi. Odbiornik na razie liczy
-bajty i pokazuje surowe porcje; ramkowanie i parser pojawią się w etapie 5.
+**Status:** Etap 5 z `PLAN.md` ukończony - wspólna konfiguracja, logowanie,
+warstwa bazy danych, transmisja TCP, generator zdań NMEA (GGA, DPT, DBT),
+ramkowanie strumienia i parser z weryfikacją sum kontrolnych. Odbiornik
+pokazuje już zdekodowane odczyty; normalizacja i zapis do bazy pojawią się
+w etapie 6.
 
 Ściągawka standardu NMEA (pola zdań, checksum, współrzędne, mapowanie na bazę)
 znajduje się w [`docs/nmea_reference.md`](docs/nmea_reference.md).
@@ -82,10 +83,14 @@ python storage/init_database.py --database data/test.db
 python receiver/receiver.py
 ```
 
-Program nasłuchuje na adresie i porcie z `config/settings.json` i pokazuje
-panel ze stanem połączenia, licznikiem porcji i bajtów, tempem transmisji,
-ostatnią odebraną porcją, liczbą błędów i czasem pracy. Po rozłączeniu klienta
-wraca do nasłuchu i czeka na kolejne połączenie. Ctrl+C kończy pracę.
+Program nasłuchuje na adresie i porcie z `config/settings.json`. Strumień
+bajtów jest składany w kompletne zdania NMEA (także gdy jedno zdanie przyjdzie
+w dwóch odczytach albo kilka zdań w jednym), a każde zdanie jest sprawdzane
+i parsowane. Panel pokazuje stan połączenia, liczniki porcji i bajtów, liczbę
+zdań z podziałem na GGA/DPT/DBT, liczbę błędów (zła suma kontrolna, złe pola,
+nieznane typy, śmieci w strumieniu), ostatnie zdanie oraz zdekodowany odczyt.
+Po rozłączeniu klienta wraca do nasłuchu i czeka na kolejne połączenie.
+Ctrl+C kończy pracę.
 
 Inny port lub adres:
 
@@ -202,9 +207,11 @@ WARNING nietypowe dane lub zdarzenia, ERROR błąd działania.
 - Symulator i odbiornik to dwa osobne procesy. Dane płyną wyłącznie przez
   rzeczywiste gniazdo TCP na `127.0.0.1`; nie ma wspólnych funkcji ani kolejek.
 - Odbiornik nie zakłada, że jedna porcja `recv` to jedno zdanie NMEA.
-  Przy szybkiej transmisji kilka zdań potrafi przyjść w jednym odczycie,
-  a przy wolnej jedno zdanie może się rozjechać na dwa. Na tym etapie odbiornik
-  tylko zlicza i pokazuje surowe porcje - ramkowanie powstanie w etapie 5.
+  `stream_framer.py` skleja bajty i tnie strumień po LF, więc działa zarówno
+  przy zdaniu rozłożonym na dwa odczyty, jak i przy kilku zdaniach w jednym.
+- Parser ma własną kopię funkcji sumy kontrolnej - działa w innym procesie niż
+  generator i nie importuje warstwy symulatora. Dzięki temu odbiornik nie ufa
+  sumie z nadajnika, tylko liczy ją samodzielnie.
 - Generator NMEA nie zna sieci, a symulator nie zna szczegółów formatu zdań.
   Dzięki temu ten sam generator można podłączyć później do UDP albo portu COM.
 - Suma kontrolna liczy się z treści zdania między `$` i `*`. Symulator sprawdza

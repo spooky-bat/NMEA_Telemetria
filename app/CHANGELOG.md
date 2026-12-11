@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.5.0] - 2026-12-11
+
+### Added
+- `receiver/stream_framer.py` - składa strumień TCP w kompletne zdania NMEA:
+  obsługuje zdanie rozłożone na kilka odczytów, kilka zdań w jednym odczycie,
+  śmieci przed `$`, puste linie i LF bez CR. Zdania przekraczające limit
+  82 znaków oraz śmieci są odrzucane i liczone. Bufor bez końca linii jest
+  przycinany, więc uszkodzony strumień nie rośnie w pamięci bez końca.
+- `receiver/nmea_parser.py` - parser zdania: sprawdza strukturę i sumę
+  kontrolną, rozpoznaje talker i typ, dekoduje GGA, DPT i DBT do typowanych
+  rekordów (`GgaData`, `DptData`, `DbtData`). Puste pola zostają jako `None`,
+  a błędy są rozdzielone na `ChecksumError`, `FieldError` i
+  `UnsupportedSentence`.
+- Konwersja współrzędnych NMEA na stopnie dziesiętne z kontrolą formatu,
+  zakresu i zgodności półkuli z osią.
+- `handle_sentence()` i `describe_reading()` w odbiorniku - przetwarzanie
+  i czytelny opis zdania, wydzielone z pętli, żeby dały się testować bez sieci.
+
+### Changed
+- `receiver/receiver.py` 0.2.0 - odbiornik używa framera i parsera, liczy
+  zdania z podziałem na GGA/DPT/DBT, błędy sumy kontrolnej, błędne pola,
+  nieznane typy oraz śmieci w strumieniu. Panel pokazuje ostatnie zdanie
+  i zdekodowany odczyt; podsumowanie w logu zawiera pełne liczniki.
+- `docs/nmea_reference.md` 0.2.0 - framer i parser oznaczone jako gotowe,
+  z nazwami funkcji wejściowych.
+- `README.md` - opis działania odbiornika z framerem i parserem.
+
 ## [0.4.1] - 2026-12-11
 
 ### Added

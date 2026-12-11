@@ -1,7 +1,7 @@
 # Ściągawka NMEA 0183
 
 **Dokument:** `docs/nmea_reference.md`
-**Wersja:** 0.1.0
+**Wersja:** 0.2.0
 **Opis:** Elementy standardu NMEA 0183, które wykorzystuje prototyp, wraz
 z mapowaniem na kod i bazę danych. Dokument dla właściciela projektu, nie
 specyfikacja urządzeń.
@@ -248,8 +248,9 @@ przypadek w parserze, mapowanie w normalizatorze.
 | budowa GGA | `nmea_generator.py` → `build_gga_sentence` | gotowe |
 | budowa DPT / DBT | `nmea_generator.py` → `build_dpt_sentence`, `build_dbt_sentence` | gotowe |
 | ruch i głębokość symulacji | `nmea_generator.py` → `NmeaGenerator` | gotowe |
-| dzielenie strumienia na zdania | `receiver/stream_framer.py` | etap 5 |
-| tekst zdania → pola | `receiver/nmea_parser.py` | etap 5 |
+| dzielenie strumienia na zdania | `receiver/stream_framer.py` → `StreamFramer` | gotowe |
+| tekst zdania → pola | `receiver/nmea_parser.py` → `parse_sentence` | gotowe |
+| pola → wartości liczbowe | `receiver/nmea_parser.py` → `decode_sentence` | gotowe |
 | pola → wspólny rekord | `receiver/normalizer.py` | etap 6 |
 | zapis rekordu | `storage/database_writer.py` | etap 6 |
 
