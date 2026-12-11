@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.0] - 2026-12-11
+
+### Added
+- `simulator/simulator.py` 0.3.0 - przełącznik `--data-file PLIK`: symulator
+  odtwarza zdania NMEA z pliku zamiast generować własne. Plik walidowany przy
+  starcie (złe sumy kontrolne odrzucane z ostrzeżeniem, pusty/bez poprawnych
+  zdań kończy start błędem). Zdania grupowane w cykle po GGA, z zawijaniem na
+  końcu, więc `--frames` działa niezależnie od długości pliku. Panel pokazuje
+  źródło: `DANE Z PLIKU`.
+- `docs/workflow_cheatsheet.md` - ściągawka: gdzie trafiają pliki, gdzie położyć
+  CSV, krok po kroku od CSV do bazy oraz tabela flag wszystkich programów.
+
 ## [0.8.0] - 2026-12-11
 
 ### Added

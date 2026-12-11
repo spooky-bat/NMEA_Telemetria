@@ -1,9 +1,10 @@
 """
 Module: simulator.py
-Version: 0.2.0
+Version: 0.3.0
 Description: Samodzielny program symulatora nadajnika. Łączy się z odbiornikiem
 przez TCP, cyklicznie wysyła komplet zdań NMEA 0183 (GGA, DPT, DBT) i pokazuje
-na bieżąco stan transmisji, liczbę zdań oraz ostatnią ramkę.
+na bieżąco stan transmisji, liczbę zdań oraz ostatnią ramkę. Potrafi też odegrać
+zdania z pliku (--data-file) zamiast generować własne.
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ from simulator.nmea_generator import NmeaGenerator, verify_sentence  # noqa: E40
 from simulator.simulator_config import SimulatorConfig  # noqa: E402
 
 # Wersja prezentowana w panelu programu. Odpowiada wersji tego pliku.
-PROGRAM_VERSION = "v0.2.0"
+PROGRAM_VERSION = "v0.3.0"
 
 # Co ile sekund rysujemy panel. Sekunda byłaby zbyt wolna, żeby zauważyć
 # zmiany stanu połączenia, a kilkanaście razy na sekundę to już migotanie.
@@ -87,6 +88,115 @@ class SimulatorMetrics:
         return time.monotonic() - self.started_at
 
 
+def _sentence_type(sentence: str) -> str:
+    """Zwraca typ zdania NMEA (np. GGA) na podstawie samej treści ramki.
+
+    Treść ma postać "$GPGGA,...*XX\\r\\n". Bierzemy fragment przed pierwszym
+    przecinkiem (mówca + typ, np. "GPGGA") i zwracamy jego ostatnie trzy znaki.
+    Gdy zdanie jest źle zbudowane, zwracamy pusty tekst, zamiast zgadywać.
+    """
+    body = sentence[1:].split("*", 1)[0]
+    talker = body.split(",", 1)[0]
+    return talker[-3:] if len(talker) >= 3 else ""
+
+
+def load_sentences_from_file(path: Path) -> list[str]:
+    """Wczytuje zdania NMEA z pliku, po jednym na linię.
+
+    Plik może mieć końcówki CRLF lub LF; puste linie są pomijane. Każde zdanie
+    dostaje końcówkę CR LF, bo tak wymaga standard i tego oczekuje odbiornik.
+    Linie, które nie zaczynają się od '$', traktujemy jako komentarz/śmieć
+    i pomijamy - użytkownik może opisać plik nagłówkiem bez psucia danych.
+    """
+    raw_text = path.read_text(encoding="ascii", errors="replace")
+    normalized = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+
+    sentences: list[str] = []
+    for line in normalized.split("\n"):
+        line = line.strip()
+        if not line or not line.startswith("$"):
+            continue
+        sentences.append(line + "\r\n")
+    return sentences
+
+
+def load_valid_sentences(path: Path) -> tuple[list[str], int]:
+    """Wczytuje zdania i odrzuca te z błędną sumą kontrolną.
+
+    Zwraca (lista poprawnych zdań, liczba odrzuconych). Sprawdzamy sumę
+    kontrolną własnym parserem, więc plik z literówką nie wyśle śmieci, które
+    odbiornik i tak zapisałby jako błąd. Gdy nie zostaje ani jedno poprawne
+    zdanie, podnosimy ValueError - lepiej zatrzymać się głośno.
+    """
+    sentences = load_sentences_from_file(path)
+    if not sentences:
+        raise ValueError(
+            "Plik danych nie zawiera żadnych zdań NMEA (linie zaczynające się od '$')"
+        )
+
+    valid: list[str] = []
+    invalid = 0
+    for sentence in sentences:
+        if verify_sentence(sentence):
+            valid.append(sentence)
+        else:
+            invalid += 1
+
+    if not valid:
+        raise ValueError(
+            "Wszystkie zdania w pliku mają błędną sumę kontrolną lub budowę"
+        )
+
+    return valid, invalid
+
+
+def group_sentences_into_cycles(sentences: list[str]) -> list[list[str]]:
+    """Dzieli płaską listę zdań na cykle (komplety) do wysyłki.
+
+    Konwerter CSV zapisuje dla każdego punktu komplet GGA + DPT + DBT. Nowy cykl
+    zaczynamy przy każdym zdaniu GGA, bo to ono rozpoczyna opis punktu. Jeśli
+    plik nie zawiera żadnego GGA, każde zdanie traktujemy jako osobny cykl -
+    wtedy wysyłka jest po prostu sekwencyjna i nic nie jest zgrupowane na siłę.
+    """
+    if not sentences:
+        return []
+
+    has_gga = any(_sentence_type(sentence) == "GGA" for sentence in sentences)
+    if not has_gga:
+        return [[sentence] for sentence in sentences]
+
+    cycles: list[list[str]] = []
+    current: list[str] = []
+    for sentence in sentences:
+        if _sentence_type(sentence) == "GGA" and current:
+            cycles.append(current)
+            current = []
+        current.append(sentence)
+    if current:
+        cycles.append(current)
+    return cycles
+
+
+@dataclass
+class DataFileReplayer:
+    """Odtwarza zdania NMEA z pliku cykl po cyklu, z zawijaniem na końcu.
+
+    Dzięki zawijaniu ograniczenie --frames działa niezależnie od długości pliku:
+    można wysłać mniej cykli niż jest w pliku albo zapętlić cały plik wielokrotnie.
+    """
+
+    cycles: list[list[str]]
+    index: int = 0
+
+    def next_cycle(self) -> list[str]:
+        """Zwraca kolejny komplet zdań; po końcu pliku wraca na początek."""
+        if not self.cycles:
+            raise ValueError("Brak zdań do odtworzenia z pliku danych")
+        cycle = self.cycles[self.index % len(self.cycles)]
+        self.index += 1
+        return cycle
+
+
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     """Czyta argumenty wiersza poleceń.
 
@@ -124,6 +234,16 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
             "(domyślnie 0)"
         ),
     )
+    parser.add_argument(
+        "--data-file",
+        metavar="PLIK",
+        default=None,
+        help=(
+            "Odtwarzaj zdania NMEA z pliku zamiast generować własne. Plik ma "
+            "po jednym zdaniu na linię (wynik tools/csv_to_nmea.py). "
+            "Cykl = komplet od jednego GGA do następnego."
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -157,6 +277,7 @@ def build_status_panel(
     port: int,
     interval_s: float,
     frames: int,
+    data_file: str | None = None,
 ) -> list[str]:
     """Buduje cały obraz terminala symulatora.
 
@@ -193,7 +314,11 @@ def build_status_panel(
         ("PROTOKOL", config.protocol),
         ("UPTIME", format_duration(uptime)),
         ("INTERWAL", f"{interval_s:g} s | limit: {limit_text}"),
-        ("ZDANIA TYPY", types_text),
+        (
+            ("DANE Z PLIKU", data_file)
+            if data_file is not None
+            else ("ZDANIA TYPY", types_text)
+        ),
         None,
         ("PROBY POLACZENIA", format_count(metrics.connect_attempts)),
         ("POLACZENIA", format_count(metrics.connections)),
@@ -245,6 +370,8 @@ def run_simulator(
     port: int,
     interval_s: float,
     frames: int,
+    data_file: str | None = None,
+    replayer: DataFileReplayer | None = None,
 ) -> None:
     """Główna pętla symulatora: łączenie, wysyłka, ponowne łączenie.
 
@@ -271,7 +398,7 @@ def run_simulator(
                 clear_screen()
                 print_panel(
                     build_status_panel(
-                        metrics, config, host, port, interval_s, frames
+                        metrics, config, host, port, interval_s, frames, data_file
                     )
                 )
                 last_draw = now
@@ -290,7 +417,7 @@ def run_simulator(
                 clear_screen()
                 print_panel(
                     build_status_panel(
-                        metrics, config, host, port, interval_s, frames
+                        metrics, config, host, port, interval_s, frames, data_file
                     )
                 )
                 last_draw = time.monotonic()
@@ -320,14 +447,19 @@ def run_simulator(
             now = time.monotonic()
             if now >= next_send_at:
                 try:
-                    sentences = generator.next_cycle()
+                    # Źródło zdań: albo odtwarzanie z pliku (--data-file),
+                    # albo generator symulowanej trasy. Reszta pętli jest wspólna.
+                    if replayer is not None:
+                        sentences = replayer.next_cycle()
+                    else:
+                        sentences = generator.next_cycle()
                 except ValueError as error:
                     # Generator sprawdził konfigurację przy starcie, więc ten
                     # błąd oznacza niespójny stan wewnętrzny. Zatrzymujemy
                     # pracę głośno, zamiast wysyłać dane, którym nie ufamy.
                     metrics.errors += 1
                     metrics.status = "ERROR"
-                    logger.error("Generator NMEA zgłosił błąd: %s", error)
+                    logger.error("Źródło zdań NMEA zgłosiło błąd: %s", error)
                     break
 
                 # Kontrola własna: każde wygenerowane zdanie musi mieć sumę
@@ -432,6 +564,41 @@ def main(argv: list[str] | None = None) -> int:
         print("BŁĄD: --interval musi być większy od zera", file=sys.stderr)
         return 1
 
+    # Źródło zdań: plik (--data-file) albo generator symulacji. Plik wczytujemy
+    # i walidujemy przed startem, żeby błąd danych nie pojawił się w połowie
+    # transmisji. Odrzucone zdania tylko ostrzegają, kompletnie zły plik kończy start.
+    replayer: DataFileReplayer | None = None
+    data_file_label: str | None = None
+    if arguments.data_file:
+        try:
+            valid_sentences, invalid_count = load_valid_sentences(
+                Path(arguments.data_file)
+            )
+        except OSError as error:
+            print(f"BŁĄD DANYCH: nie można odczytać pliku: {error}", file=sys.stderr)
+            return 1
+        except ValueError as error:
+            print(f"BŁĄD DANYCH: {error}", file=sys.stderr)
+            return 1
+
+        if invalid_count:
+            logger.warning(
+                "Pominięto %d zdań z błędną sumą kontrolną w pliku %s",
+                invalid_count,
+                arguments.data_file,
+            )
+
+        cycles = group_sentences_into_cycles(valid_sentences)
+        replayer = DataFileReplayer(cycles)
+        data_file_label = arguments.data_file
+        logger.info(
+            "Tryb pliku danych: %s (zdań=%d, cykli=%d, odrzuconych=%d)",
+            arguments.data_file,
+            len(valid_sentences),
+            len(cycles),
+            invalid_count,
+        )
+
     stop = ShutdownFlag()
     install_shutdown_handlers(stop)
 
@@ -449,6 +616,8 @@ def main(argv: list[str] | None = None) -> int:
             port,
             interval_s,
             arguments.frames,
+            data_file=data_file_label,
+            replayer=replayer,
         )
     except KeyboardInterrupt:
         # Zabezpieczenie, gdyby handler sygnału nie zdążył zadziałać.
@@ -459,7 +628,15 @@ def main(argv: list[str] | None = None) -> int:
 
     clear_screen()
     print_panel(
-        build_status_panel(metrics, config, host, port, interval_s, arguments.frames)
+        build_status_panel(
+            metrics,
+            config,
+            host,
+            port,
+            interval_s,
+            arguments.frames,
+            data_file_label,
+        )
     )
     print("Symulator zakończył pracę.")
 

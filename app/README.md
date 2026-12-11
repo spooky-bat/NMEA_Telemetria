@@ -12,6 +12,8 @@ kopie zapasowe. Zostały tylko elementy spoza planu (np. UDP/COM).
 znajduje się w [`docs/nmea_reference.md`](docs/nmea_reference.md). Opis modułów,
 przepływu danych i pełnej struktury bazy (tabele, kolumny, zapytania pod
 wizualizer) jest w [`docs/system_overview.md`](docs/system_overview.md).
+Praktyczna ściągawka „co uruchomić po kolei, gdzie wrzucić CSV i jakie są
+flagi programów" jest w [`docs/workflow_cheatsheet.md`](docs/workflow_cheatsheet.md).
 
 ## Wymagania
 
@@ -53,8 +55,9 @@ app/
 ├── config/
 │   └── settings.json
 ├── docs/
-│   ├── nmea_reference.md  # ściągawka NMEA: GGA, DPT, DBT, checksum
-│   └── system_overview.md # przegląd systemu i struktura bazy pod wizualizer
+│   ├── nmea_reference.md      # ściągawka NMEA: GGA, DPT, DBT, checksum
+│   ├── system_overview.md     # przegląd systemu i struktura bazy pod wizualizer
+│   └── workflow_cheatsheet.md # krok po kroku: CSV -> baza, flagi programów
 ├── data/               # baza SQLite + kopie zapasowe (poza repo)
 ├── logs/               # pliki logów (poza repo)
 ├── requirements.txt
@@ -144,9 +147,25 @@ Krótki test z limitem kompletów:
 python simulator/simulator.py --frames 10 --interval 0.5
 ```
 
-Parametry: `--host`, `--port`, `--interval SEK`, `--frames N` (0 = bez limitu).
-`--frames` oznacza liczbę kompletów zdań, a nie pojedynczych zdań: przy domyślnych
-trzech typach jeden komplet to trzy ramki NMEA.
+Parametry: `--host`, `--port`, `--interval SEK`, `--frames N` (0 = bez limitu),
+`--data-file PLIK` (opis niżej). `--frames` oznacza liczbę kompletów zdań, a nie
+pojedynczych zdań: przy domyślnych trzech typach jeden komplet to trzy ramki NMEA.
+
+#### Odtwarzanie z pliku (`--data-file`)
+
+Zamiast generować trasę, symulator może wysłać zdania zapisane w pliku (np.
+wynik `tools/csv_to_nmea.py`):
+
+```bash
+python simulator/simulator.py --data-file sentencje.txt --frames 5
+```
+
+Plik ma po jednym zdaniu NMEA na linię. Cykl to komplet od jednego `GGA` do
+następnego (czyli jeden punkt mapy: GGA + DPT + DBT). Po końcu pliku odtwarzanie
+zawija się na początek, więc `--frames` działa niezależnie od długości pliku.
+Przy starcie symulator sprawdza sumy kontrolne: zdania błędne są pomijane
+z ostrzeżeniem, a plik bez ani jednego poprawnego zdania zatrzymuje start.
+Panel w tym trybie pokazuje `DANE Z PLIKU` zamiast listy typów.
 
 Kolejność uruchamiania nie jest sztywna: można najpierw uruchomić symulator,
 a odbiornik później - symulator sam się połączy, gdy port zacznie nasłuchiwać.
