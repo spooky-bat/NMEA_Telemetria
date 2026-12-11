@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.17.0] - 2026-12-11
+
+### Added
+- `storage/database_reader.py` 0.4.0 - `fetch_measurements_page()`: stronicowany
+  odczyt pomiarów z limitem i offsetem, z opcjonalnym porządkiem malejącym.
+- `tools/demo.py` 0.5.0 - krok 5 to przeglądarka bazy ze stronami (domyślnie
+  po 20): numer strony, `n` następna, `p` poprzednia, `q` wyjście. Ekran
+  odświeża się po każdej komendzie. Flaga `--page-size N`.
+
+### Docs
+- `README.md`, `docs/workflow_cheatsheet.md` i `run-demobat-readme.txt` - opis
+  przeglądania bazy na stronach.
+
+## [0.16.0] - 2026-12-11
+
+### Added
+- `run_demo.bat` 0.1.0 w katalogu głównym repozytorium - dwuklik uruchamia
+  demo w terminalu: wchodzi do `app/`, wybiera `py -3` albo `python`,
+  przekazuje argumenty, a po zakończeniu czeka na klawisz. Czytelny komunikat,
+  gdy brak Pythona lub katalogu `app/`.
+
+### Docs
+- `README.md` - informacja o uruchamianiu demo dwuklikiem.
+
 ## [0.15.1] - 2026-12-11
 
 ### Fixed

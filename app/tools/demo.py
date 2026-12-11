@@ -1,6 +1,6 @@
 """
 Module: demo.py
-Version: 0.4.0
+Version: 0.5.0
 Description: Terminalowy wrapper na cały system NMEA. W jednym oknie prowadzi
 użytkownika przez proces: wybór mapy CSV, nadanie nazwy pomiaru/sesji,
 konwersja na zdania NMEA, wysyłka przez symulator, odbiór i zapis w odbiorniku,
@@ -42,6 +42,7 @@ from common.terminal import is_interactive  # noqa: E402
 from storage.database_reader import (  # noqa: E402
     DatabaseNotFoundError,
     fetch_latest_measurements,
+    fetch_measurements_page,
     get_diagnostics,
     open_connection,
 )
@@ -53,7 +54,6 @@ from tools.csv_to_nmea import (  # noqa: E402
 )
 from tools.database_viewer import (  # noqa: E402
     build_measurement_rows,
-    build_report,
     build_table_header,
 )
 
@@ -66,8 +66,8 @@ REFRESH_INTERVAL_S = 0.5
 # Ile ostatnich pomiarów pokazać na żywo w tabeli na dole ekranu.
 LIVE_LIMIT = 8
 
-# Ile ostatnich pomiarów pokazać w końcowym podglądzie bazy.
-PREVIEW_LIMIT = 10
+# Ile pomiarów mieści jedna strona przeglądarki bazy w kroku 5.
+PAGE_SIZE = 20
 
 # Ile czekamy, aż odbiornik zacznie nasłuchiwać na porcie.
 STARTUP_TIMEOUT_S = 10.0
@@ -140,6 +140,13 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         default=0,
         metavar="PORT",
         help="Port receivera; 0 = wybierz wolny automatycznie (domyślnie 0).",
+    )
+    parser.add_argument(
+        "--page-size",
+        type=int,
+        default=PAGE_SIZE,
+        metavar="N",
+        help=f"Ile pomiarów na stronę w kroku 5 (domyślnie {PAGE_SIZE}).",
     )
     return parser.parse_args(argv)
 
@@ -370,6 +377,119 @@ def render_screen(
     print("\n".join(lines))
 
 
+def build_db_page_lines(
+    connection,
+    database_path: Path,
+    page: int,
+    page_size: int,
+) -> tuple[list[str], int, int, int]:
+    """Buduje obraz jednej strony przeglądarki bazy.
+
+    Zwraca (linie, aktualna_strona, liczba_stron, liczba_pomiarów). Stronę
+    przycinamy do poprawnego zakresu, więc wywołujący nie musi tego pilnować.
+    """
+    diagnostics = get_diagnostics(connection)
+    total = diagnostics.get("measurements", 0)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = max(1, min(page, pages))
+
+    rows = fetch_measurements_page(
+        connection,
+        limit=page_size,
+        offset=(page - 1) * page_size,
+        newest_first=False,
+    )
+
+    surveys_text = ", ".join(
+        f"{name}={count}"
+        for name, count in diagnostics.get("survey_counts", {}).items()
+    ) or "-"
+
+    lines: list[str] = [
+        "=" * 78,
+        " KROK 5: PODGLĄD BAZY",
+        "=" * 78,
+        f" Baza:     {database_path}",
+        f" Pomiary:  {total} | Ramki: {diagnostics.get('raw_messages', 0)}",
+        f" Sesje:    {surveys_text}",
+        f" Strona:   {page}/{pages} (po {page_size} pomiarów)",
+        "",
+        "=" * 78,
+        " POMIARY (od najstarszego):",
+        "=" * 78,
+    ]
+
+    if rows:
+        table_header, table_separator = build_table_header()
+        lines.append(" " + table_header)
+        lines.append(" " + table_separator)
+        lines.extend(" " + row for row in build_measurement_rows(rows))
+    else:
+        lines.append(" (baza jest pusta)")
+
+    lines.extend(
+        [
+            "",
+            "=" * 78,
+            " Komendy: numer strony | n = następna | p = poprzednia | q = wyjście",
+        ]
+    )
+    return lines, page, pages, total
+
+
+def browse_database(database_path: Path, page_size: int) -> int:
+    """Przeglądarka bazy w kroku 5: strony zmieniane komendami z klawiatury.
+
+    Po każdej komendzie ekran jest czyszczony i rysowany od nowa, więc krok 5
+    pozostaje widoczny i aktualny. Przy braku interaktywnego terminala
+    pokazujemy pierwszą stronę i kończymy, żeby nie blokować testów.
+    """
+    try:
+        connection = open_connection(database_path)
+    except DatabaseNotFoundError as error:
+        print(f"BŁĄD: {error}", file=sys.stderr)
+        return 1
+
+    page = 1
+    try:
+        while True:
+            lines, page, pages, _total = build_db_page_lines(
+                connection, database_path, page, page_size
+            )
+            clear_screen()
+            print("\n".join(lines))
+
+            interactive = (
+                is_interactive() and sys.stdin is not None and sys.stdin.isatty()
+            )
+            if not interactive:
+                break
+
+            try:
+                raw = input(" Strona [numer/n/p/q]: ").strip().lower()
+            except EOFError:
+                break
+
+            if raw in {"q", "quit", "exit"}:
+                break
+            if raw in {"", "n", "next"}:
+                page = min(pages, page + 1)
+                continue
+            if raw in {"p", "prev"}:
+                page = max(1, page - 1)
+                continue
+            if raw.isdigit():
+                page = int(raw)
+                continue
+            # Nieznana komenda: po prostu rysujemy tę samą stronę ponownie.
+    except KeyboardInterrupt:
+        pass
+    finally:
+        connection.close()
+
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Punkt wejścia wrappera. Kod wyjścia 0 = sukces."""
     use_utf8_output()
@@ -380,6 +500,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if arguments.interval <= 0:
         print("BŁĄD: --interval musi być większy od zera", file=sys.stderr)
+        return 1
+    if arguments.page_size <= 0:
+        print("BŁĄD: --page-size musi być większe od zera", file=sys.stderr)
         return 1
 
     # Ścieżka bazy: jawna flaga albo wartość z konfiguracji.
@@ -575,12 +698,10 @@ def main(argv: list[str] | None = None) -> int:
             connection.close()
         shutil.rmtree(workdir, ignore_errors=True)
 
-    # KROK 5: końcowy podgląd bazy tym samym narzędziem co na co dzień.
-    clear_screen()
-    print_step_header(5, "PODGLĄD BAZY")
-    lines, exit_code = build_report(database_path, PREVIEW_LIMIT, 0.0)
-    print("\n".join(lines))
-    print(" DEMONSTRACJA ZAKOŃCZONA.")
+    # KROK 5: przeglądarka bazy ze stronami. Ekran odświeża się po każdej
+    # komendzie, więc podgląd cały czas pozostaje widoczny.
+    exit_code = browse_database(database_path, arguments.page_size)
+    print("\n DEMONSTRACJA ZAKOŃCZONA.")
     return exit_code
 
 

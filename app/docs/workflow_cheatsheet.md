@@ -216,13 +216,16 @@ Różnica: pomijasz krok z `csv_to_nmea.py` i nie podajesz `--data-file`.
 | `--frames N` | ile punktów wysłać; `0` = wszystkie |
 | `--interval SEK` | odstęp między punktami (domyślnie 1.0) |
 | `--port PORT` | port receivera; `0` = wolny automatycznie |
+| `--page-size N` | ile pomiarów na stronę w kroku 5 (domyślnie 20) |
 
 Demo prowadzi przez 5 kroków, każdy na czystym ekranie: 1) wybór mapy,
 2) nazwa pomiaru/sesji, 3) przygotowanie bazy, 4) wysyłka i odbiór,
-5) podgląd bazy. Ekran odświeża się co 0,5 s i pokazuje na dole stale
-aktualizowaną tabelę `OSTATNIE POMIARY W BAZIE`, więc widać, jak wpisy
-dochodzą w trakcie wysyłki. Nazwa sesji ląduje w tabeli `surveys`
-(Enter = nazwa pliku CSV, `--survey` pomija pytanie).
+5) podgląd bazy - przeglądarka ze stronami: numer strony, `n` następna,
+`p` poprzednia, `q` wyjście; ekran odświeża się po każdej komendzie.
+Ekran kroku 4 odświeża się co 0,5 s i pokazuje na dole stale aktualizowaną
+tabelę `OSTATNIE POMIARY W BAZIE`, więc widać, jak wpisy dochodzą w trakcie
+wysyłki. Nazwa sesji ląduje w tabeli `surveys` (Enter = nazwa pliku CSV,
+`--survey` pomija pytanie).
 
 ---
 

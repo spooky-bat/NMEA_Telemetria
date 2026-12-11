@@ -1,6 +1,6 @@
 """
 Module: database_reader.py
-Version: 0.3.0
+Version: 0.4.0
 Description: Funkcje odczytu danych z bazy SQLite. Moduł nie zna sieci, nie
 parsuje NMEA i nie odpowiada za wygląd interfejsu - dostarcza tylko dane.
 Odczyty pomiarów dociągają nazwę sesji/mapy z tabeli surveys.
@@ -110,6 +110,53 @@ def fetch_latest_measurements(
         LIMIT ?
         """,
         (limit,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def fetch_measurements_page(
+    connection: sqlite3.Connection,
+    limit: int = 20,
+    offset: int = 0,
+    newest_first: bool = False,
+) -> list[dict[str, Any]]:
+    """Zwraca jedną stronę pomiarów: `limit` rekordów od pozycji `offset`.
+
+    Paginacja pozwala przeglądać całą bazę bez ładowania tysięcy rekordów
+    naraz. Domyślnie porządkujemy rosnąco po id (kolejność transmisji);
+    `newest_first=True` odwraca porządek. Gdy brakuje tabeli surveys,
+    zwracamy survey_name jako NULL, tak jak pozostałe odczyty.
+    """
+    if not table_exists(connection, "measurements"):
+        return []
+
+    order = "DESC" if newest_first else "ASC"
+
+    if table_exists(connection, "surveys"):
+        rows = connection.execute(
+            f"""
+            SELECT m.id, m.received_at, m.measured_at, m.latitude, m.longitude,
+                   m.depth_m, m.message_type, m.source, m.position_measured_at,
+                   m.survey_id, s.name AS survey_name
+            FROM measurements AS m
+            LEFT JOIN surveys AS s ON s.id = m.survey_id
+            ORDER BY m.id {order}
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    rows = connection.execute(
+        f"""
+        SELECT id, received_at, measured_at, latitude, longitude, depth_m,
+               message_type, source, position_measured_at,
+               NULL AS survey_id, NULL AS survey_name
+        FROM measurements
+        ORDER BY id {order}
+        LIMIT ? OFFSET ?
+        """,
+        (limit, offset),
     ).fetchall()
     return [dict(row) for row in rows]
 

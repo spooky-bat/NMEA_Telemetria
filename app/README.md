@@ -289,6 +289,10 @@ a ekran pokazuje dwie sekcje z nagłówkami `SENDER` i `RECEIVER`.
 python tools/demo.py
 ```
 
+Można też uruchomić dwuklikiem plik `run_demo.bat` w katalogu głównym
+repozytorium (obok `app/`). Otwiera on terminal, wchodzi do `app/`, startuje
+demo i po zakończeniu czeka na klawisz, żeby okno nie zniknęło.
+
 Demo prowadzi przez pięć kroków, każdy na czystym ekranie:
 
 1. `KROK 1: WYBÓR MAPY` - lista plików z `tools/maps/` i numer do wyboru,
@@ -296,7 +300,9 @@ Demo prowadzi przez pięć kroków, każdy na czystym ekranie:
    `--survey` pomija pytanie),
 3. `KROK 3: PRZYGOTOWANIE BAZY` - inicjalizacja bazy i pliku zdań,
 4. `KROK 4: WYSYŁKA I ODBIÓR` - odbiornik i symulator w tle, panel na żywo,
-5. `KROK 5: PODGLĄD BAZY` - tabela z zapisanymi pomiarami.
+5. `KROK 5: PODGLĄD BAZY` - przeglądarka bazy ze stronami (domyślnie po 20
+   pomiarów). Wpisujesz numer strony, `n` = następna, `p` = poprzednia,
+   `q` = wyjście. Ekran odświeża się po każdej komendzie.
 
 Program nie powiela logiki - wywołuje istniejące programy. Nazwa trafia do
 tabeli `surveys` i wszystkie pomiary tej sesji dostają ten sam `survey_id`.
@@ -323,6 +329,7 @@ python tools/demo.py --interval 0.1 --port 5000
 | `--frames N` | ile punktów wysłać; `0` = wszystkie |
 | `--interval SEK` | odstęp między punktami (domyślnie 1.0) |
 | `--port PORT` | port receivera; `0` = wolny automatycznie |
+| `--page-size N` | ile pomiarów na stronę w kroku 5 (domyślnie 20) |
 
 ## Konfiguracja
 
