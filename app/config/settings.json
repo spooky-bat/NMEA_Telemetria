@@ -1,0 +1,13 @@
+{
+  "network": {
+    "protocol": "tcp",
+    "host": "127.0.0.1",
+    "port": 5000
+  },
+  "database": {
+    "path": "data/bathymetry.db"
+  },
+  "logging": {
+    "level": "INFO"
+  }
+}

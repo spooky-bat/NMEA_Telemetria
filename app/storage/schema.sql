@@ -1,0 +1,3 @@
+-- Module: schema.sql
+-- Version: 0.1.0
+-- Description: Skeleton only - database schema will be defined here.

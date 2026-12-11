@@ -1,0 +1,3 @@
+# Requirements
+# Projekt nie wymaga zewnętrznych bibliotek - wystarczy standardowa biblioteka Pythona 3.10+.
+# Plik pozostawiony jako miejsce na przyszłe zależności.
