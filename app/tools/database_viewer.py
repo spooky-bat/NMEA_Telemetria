@@ -1,9 +1,10 @@
 """
 Module: database_viewer.py
-Version: 0.1.0
+Version: 0.2.0
 Description: Samodzielne narzędzie diagnostyczne do podglądu zawartości bazy
-w terminalu. Pokazuje licznik pomiarów, czas ostatniego zapisu i ostatnie
-rekordy. Nie zapisuje nic do bazy i nie zna sieci.
+w terminalu. Pokazuje liczniki pomiarów i ramek, rozkład typów i statusów,
+ostatni zapis, ostatnie rekordy oraz ostatnie błędy parsowania. Nie zapisuje
+nic do bazy i nie zna sieci.
 """
 
 from __future__ import annotations
@@ -126,6 +127,23 @@ def build_measurement_rows(measurements: list[dict[str, Any]]) -> list[str]:
     return rows
 
 
+def build_error_lines(errors: list[dict[str, Any]]) -> list[str]:
+    """Zamienia ostatnie błędne ramki na czytelne linie diagnostyczne.
+
+    Pokazujemy identyfikator, czas, typ, status i skrócony opis błędu.
+    Pełny tekst ramki zostaje w pliku logu - tutaj liczy się szybka diagnoza.
+    """
+    lines: list[str] = []
+    for record in errors:
+        detail = (record["error_detail"] or "-").replace("\r", " ").replace("\n", " ")[:48]
+        lines.append(
+            f" #{record['id']:<5} {record['received_at'][:19]} "
+            f"{(record['sentence_type'] or '-'):<5} "
+            f"{record['parse_status']:<14} {detail}"
+        )
+    return lines
+
+
 def build_report(
     database_path: Path, limit: int, interval: float
 ) -> tuple[list[str], int]:
@@ -163,10 +181,16 @@ def build_report(
         f"{status}={count}" for status, count in sorted(diagnostics["raw_status"].items())
     ) or "-"
 
+    types_text = ", ".join(
+        f"{sentence_type}={count}"
+        for sentence_type, count in sorted(diagnostics["types"].items())
+    ) or "-"
+
     summary = [
         f" Pomiary: {diagnostics['measurements']:<8} "
         f"Surowe ramki: {diagnostics['raw_messages']:<8} "
         f"Status ramek: {status_text}",
+        f" Typy pomiarów: {types_text}",
         f" Ostatni zapis: {diagnostics['last_received_at'] or '-'}",
     ]
 
@@ -187,6 +211,13 @@ def build_report(
         lines.extend(" " + row for row in rows)
     else:
         lines.append(" (brak pomiarów - uruchom odbiornik i symulator)")
+
+    lines.append("")
+    lines.append(" OSTATNIE BŁĘDY (max 3):")
+    if diagnostics["recent_errors"]:
+        lines.extend(build_error_lines(diagnostics["recent_errors"]))
+    else:
+        lines.append(" (brak błędów)")
 
     lines.append("=" * 100)
     return lines, 0

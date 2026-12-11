@@ -9,7 +9,8 @@
   },
   "storage": {
     "source": "tcp",
-    "attach_position_max_age_s": 5.0
+    "attach_position_max_age_s": 5.0,
+    "backup_directory": "data/backups"
   },
   "logging": {
     "level": "INFO",

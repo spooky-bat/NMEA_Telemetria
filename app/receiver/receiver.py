@@ -1,10 +1,11 @@
 """
 Module: receiver.py
-Version: 0.3.0
+Version: 0.4.0
 Description: Samodzielny program odbiornika. Koordynuje serwer TCP, framer,
-parser, normalizator i zapis do SQLite, a na bieżąco pokazuje stan pracy.
-Nie tworzy żadnych danych samodzielnie - zapisuje tylko to, co przyszło
-z sieci, wraz z informacją, jak zostało zinterpretowane.
+parser, normalizator i zapis do SQLite, a na bieżąco pokazuje stan pracy
+i liczniki transmisji oraz przetwarzania. Nie tworzy żadnych danych samodzielnie
+- zapisuje tylko to, co przyszło z sieci, wraz z informacją, jak zostało
+zinterpretowane.
 """
 
 from __future__ import annotations
@@ -77,7 +78,7 @@ from storage.database_writer import (  # noqa: E402
 from storage.storage_config import StorageConfig  # noqa: E402
 
 # Wersja prezentowana w panelu programu. Odpowiada wersji tego pliku.
-PROGRAM_VERSION = "v0.3.0"
+PROGRAM_VERSION = "v0.4.0"
 
 # Co ile sekund zapisujemy do logu podsumowanie liczników. Panel w terminalu
 # odświeża się znacznie częściej, ale plik nie powinien rosnąć bez potrzeby.
@@ -348,6 +349,7 @@ def build_status_panel(
     uptime = metrics.uptime
     bytes_per_second = metrics.bytes_received / uptime if uptime > 0 else 0.0
     chunks_per_second = metrics.chunks / uptime if uptime > 0 else 0.0
+    sentences_per_second = metrics.sentences / uptime if uptime > 0 else 0.0
     idle_seconds = (
         None
         if metrics.last_chunk_at is None
@@ -392,7 +394,8 @@ def build_status_panel(
         (
             "TEMPO",
             f"{format_rate(bytes_per_second, 'B/s')} | "
-            f"{format_rate(chunks_per_second, 'porcji/s')}",
+            f"{format_rate(chunks_per_second, 'porcji/s')} | "
+            f"{format_rate(sentences_per_second, 'zdań/s')}",
         ),
         (
             "ZDANIA",
@@ -436,9 +439,9 @@ def log_summary(logger, metrics: ReceiverMetrics) -> None:
     """
     logger.info(
         "Podsumowanie: status=%s polaczenia=%d porcje=%d bajty=%d zdania=%d "
-        "(GGA=%d DPT=%d DBT=%d) bledy=%d [suma=%d pola=%d nieznane=%d "
-        "zle_zdania=%d] smieci=%d B zapis=%d pomiarow/%d ramek bledy_zapisu=%d "
-        "czas=%s",
+        "(GGA=%d DPT=%d DBT=%d) zdania_s=%.2f bledy=%d [suma=%d pola=%d "
+        "nieznane=%d zle_zdania=%d] smieci=%d B zapis=%d pomiarow/%d ramek "
+        "bledy_zapisu=%d czas=%s",
         metrics.status,
         metrics.connections,
         metrics.chunks,
@@ -447,6 +450,7 @@ def log_summary(logger, metrics: ReceiverMetrics) -> None:
         metrics.gga_count,
         metrics.dpt_count,
         metrics.dbt_count,
+        metrics.sentences / metrics.uptime if metrics.uptime > 0 else 0.0,
         metrics.errors + metrics.data_errors,
         metrics.checksum_errors,
         metrics.field_errors,
@@ -632,6 +636,15 @@ def main(argv: list[str] | None = None) -> int:
             bound_port,
             config.protocol,
             database_path,
+        )
+        logger.info(
+            "Diagnostyka zapisu: source=%s, przypisywanie pozycji=%s",
+            storage_config.source,
+            (
+                f"do {storage_config.attach_position_max_age_s:g} s"
+                if storage_config.attach_position_max_age_s > 0
+                else "wyłączone"
+            ),
         )
 
         metrics = ReceiverMetrics(storage_enabled=True)

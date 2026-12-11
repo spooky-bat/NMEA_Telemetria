@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.7.0] - 2026-12-11
+
+### Added
+- `storage/backup_database.py` - kopia zapasowa przez
+  `sqlite3.Connection.backup`: nazwa z datą i godziną, brak nadpisywania,
+  kontrola `PRAGMA integrity_check`, liczniki pomiarów i ramek, opcjonalny
+  limit zachowywanych kopii (`--keep`), czytelne błędy i kod wyjścia.
+- `storage/database_reader.py` 0.2.0 - liczniki typów pomiarów
+  (`fetch_type_counts`) i ostatnie błędne ramki (`fetch_recent_raw_errors`);
+  diagnostyka zwraca teraz typy i błędy.
+- `tools/database_viewer.py` 0.2.0 - rozkład typów, statusy ramek, sekcja
+  ostatnich błędów z opisem przyczyny.
+- `data/backups/` - katalog kopii zapasowych (poza repo, z `.gitkeep`).
+
+### Changed
+- `receiver/receiver.py` 0.4.0 - tempo przetwarzania w zdaniach/s w panelu,
+  liczniki zapisu w podsumowaniu logu, wpis diagnostyczny o źródle danych
+  i przypisywaniu pozycji przy starcie.
+- `common/config.py` 0.5.0 - walidacja `storage.backup_directory`.
+- `storage/storage_config.py` 0.2.0 - ścieżka katalogu kopii z konfiguracji.
+- `config/settings.json` - `storage.backup_directory`.
+- `README.md` - opis kopii zapasowej, rozszerzonego podglądu i diagnostyki.
+
 ## [0.6.0] - 2026-12-11
 
 ### Added

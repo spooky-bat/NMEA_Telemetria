@@ -1,10 +1,10 @@
 """
 Module: config.py
-Version: 0.4.0
+Version: 0.5.0
 Description: Wspólny loader konfiguracji. Czyta config/settings.json, sprawdza
 poprawność wartości, w tym opcjonalnych sekcji simulator (z parametrami
-generatora NMEA), receiver i storage, oraz rozwiązuje ścieżki względne
-na katalog aplikacji.
+generatora NMEA), receiver i storage (z katalogiem kopii zapasowych),
+oraz rozwiązuje ścieżki względne na katalog aplikacji.
 """
 
 from __future__ import annotations
@@ -228,7 +228,7 @@ def _validate_storage(section: Any, path: Path) -> None:
     source trafia do kolumny measurements.source i opisuje pochodzenie danych.
     attach_position_max_age_s = 0 wyłącza przypisywanie ostatniej pozycji GPS
     do pomiaru głębokości; wartość dodatnia to maksymalny wiek pozycji
-    w sekundach.
+    w sekundach. backup_directory wskazuje katalog kopii zapasowych.
     """
     if not isinstance(section, dict):
         raise SettingsError(f"{path}: sekcja 'storage' musi być obiektem JSON")
@@ -238,6 +238,13 @@ def _validate_storage(section: Any, path: Path) -> None:
         if not isinstance(source, str) or not source.strip():
             raise SettingsError(
                 f"{path}: storage.source musi być niepustym tekstem"
+            )
+
+    if "backup_directory" in section:
+        directory = section["backup_directory"]
+        if not isinstance(directory, str) or not directory.strip():
+            raise SettingsError(
+                f"{path}: storage.backup_directory musi być niepustym tekstem"
             )
 
     _check_number(

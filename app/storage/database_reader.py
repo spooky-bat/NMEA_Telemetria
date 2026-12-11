@@ -1,6 +1,6 @@
 """
 Module: database_reader.py
-Version: 0.1.0
+Version: 0.2.0
 Description: Funkcje odczytu danych z bazy SQLite. Moduł nie zna sieci, nie
 parsuje NMEA i nie odpowiada za wygląd interfejsu - dostarcza tylko dane.
 """
@@ -148,12 +148,53 @@ def fetch_raw_status_counts(connection: sqlite3.Connection) -> dict[str, int]:
     return {row[0]: row[1] for row in rows}
 
 
+def fetch_type_counts(connection: sqlite3.Connection) -> dict[str, int]:
+    """Zlicza pomiary według typu komunikatu (GGA, DPT, DBT).
+
+    Pozwala szybko ocenić, czy wszystkie trzy rodzaje danych rzeczywiście
+    docierają - np. brak GGA oznacza, że pozycja nie jest zapisywana.
+    """
+    if not table_exists(connection, "measurements"):
+        return {}
+
+    rows = connection.execute(
+        "SELECT message_type, COUNT(*) FROM measurements GROUP BY message_type"
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
+def fetch_recent_raw_errors(
+    connection: sqlite3.Connection, limit: int = 5
+) -> list[dict[str, Any]]:
+    """Zwraca ostatnie surowe ramki, których nie udało się przetworzyć.
+
+    To najbardziej wartościowa część diagnostyki: pokazuje, co dokładnie
+    odrzucił odbiornik i dlaczego, bez przeglądania całego logu.
+    """
+    if not table_exists(connection, "raw_messages"):
+        return []
+
+    rows = connection.execute(
+        """
+        SELECT id, received_at, sentence_type, parse_status, error_detail,
+               raw_text
+        FROM raw_messages
+        WHERE parse_status != 'ok'
+        ORDER BY id DESC
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def get_diagnostics(connection: sqlite3.Connection) -> dict[str, Any]:
     """Zbiera zbiorczy obraz stanu bazy dla narzędzi diagnostycznych.
 
     Zwraca słownik z liczbą pomiarów, liczbą surowych ramek, czasem ostatniego
-    zapisu i rozkładem statusów parsowania. Gdy baza nie ma jeszcze struktury,
-    zwraca zera i flagę initialized = False zamiast rzucać wyjątek.
+    zapisu, rozkładem statusów parsowania, licznikami typów i ostatnimi
+    błędami. Gdy baza nie ma jeszcze struktury, zwraca zera i flagę
+    initialized = False zamiast rzucać wyjątek.
     """
     initialized = is_initialized(connection)
     return {
@@ -162,4 +203,6 @@ def get_diagnostics(connection: sqlite3.Connection) -> dict[str, Any]:
         "raw_messages": count_rows(connection, "raw_messages"),
         "last_received_at": fetch_last_received_at(connection),
         "raw_status": fetch_raw_status_counts(connection),
+        "types": fetch_type_counts(connection),
+        "recent_errors": fetch_recent_raw_errors(connection, 3),
     }

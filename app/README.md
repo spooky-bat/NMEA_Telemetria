@@ -3,11 +3,10 @@
 Prototyp systemu telemetrycznego NMEA 0183: symulator nadajnika, odbiornik TCP,
 parser, normalizacja danych i zapis do SQLite.
 
-**Status:** Etap 6 z `PLAN.md` ukończony - wspólna konfiguracja, logowanie,
-transmisja TCP, generator zdań NMEA, ramkowanie, parser, normalizacja oraz
-zapis do SQLite (pomiary i surowe ramki). Cały przepływ danych działa: symulator
-wysyła zdania, odbiornik je interpretuje i zapisuje, a `database_viewer.py`
-pokazuje rekordy z bazy.
+**Status:** Etap 7 z `PLAN.md` ukończony - cały prototyp działa end-to-end:
+symulator wysyła zdania NMEA przez TCP, odbiornik je ramkuje, parsuje,
+normalizuje i zapisuje do SQLite, a narzędzia pokazują dane i robią spójne
+kopie zapasowe. Zostały tylko elementy spoza planu (np. UDP/COM).
 
 Ściągawka standardu NMEA (pola zdań, checksum, współrzędne, mapowanie na bazę)
 znajduje się w [`docs/nmea_reference.md`](docs/nmea_reference.md).
@@ -175,8 +174,33 @@ Podgląd odświeżany co 3 sekundy (Ctrl+C kończy):
 python tools/database_viewer.py --interval 3
 ```
 
-Parametry: `--limit N` (ile ostatnich pomiarów), `--database SCIEZKA`,
-`--interval SEK`.
+Program pokazuje liczbę pomiarów i surowych ramek, rozkład typów
+(GGA/DPT/DBT), statusy parsowania, czas ostatniego zapisu, ostatnie rekordy
+oraz ostatnie błędy z opisem przyczyny. Parametry: `--limit N` (ile ostatnich
+pomiarów), `--database SCIEZKA`, `--interval SEK`.
+
+### 5. Kopia zapasowa (terminal 4)
+
+```bash
+python storage/backup_database.py
+```
+
+Program tworzy spójną kopię bazy przez mechanizm backupu SQLite (nie kopiuje
+pliku w trakcie zapisu), zapisuje ją w `data/backups/` z datą i godziną
+w nazwie, sprawdza `PRAGMA integrity_check` i raportuje liczbę pomiarów oraz
+ramek. Istniejąca kopia nigdy nie jest nadpisywana - kolizja w tej samej
+sekundzie dostaje sufiks `_2`.
+
+Opcje:
+
+```bash
+python storage/backup_database.py --keep 10
+python storage/backup_database.py --database data/test.db --output data/backups
+```
+
+`--keep N` zostawia N najnowszych kopii i usuwa starsze (0 = bez limitu).
+Bez `--keep` nic nie jest usuwane. Kopia jest pełnym plikiem SQLite - można ją
+otworzyć tym samym podglądem przez `--database`.
 
 ## Konfiguracja
 
@@ -188,7 +212,11 @@ więc projekt działa po przeniesieniu w inne miejsce.
 {
   "network": { "protocol": "tcp", "host": "127.0.0.1", "port": 5000 },
   "database": { "path": "data/bathymetry.db" },
-  "storage": { "source": "tcp", "attach_position_max_age_s": 5.0 },
+  "storage": {
+    "source": "tcp",
+    "attach_position_max_age_s": 5.0,
+    "backup_directory": "data/backups"
+  },
   "logging": { "level": "INFO", "directory": "logs" },
   "simulator": {
     "interval_ms": 1000,
@@ -243,6 +271,9 @@ WARNING nietypowe dane lub zdarzenia, ERROR błąd działania.
   parsowania, także te z błędną sumą kontrolną lub nieobsługiwanym typem.
   Tabela `measurements` zawiera tylko poprawne, znormalizowane pomiary
   i wskazuje na swoją surową ramkę przez `raw_message_id`.
+- Kopia zapasowa korzysta z `sqlite3.Connection.backup`, a nie z kopiowania
+  pliku. Dzięki temu kopia jest spójna także wtedy, gdy odbiornik właśnie
+  zapisuje dane (również w trybie WAL).
 - Generator NMEA nie zna sieci, a symulator nie zna szczegółów formatu zdań.
   Dzięki temu ten sam generator można podłączyć później do UDP albo portu COM.
 - Suma kontrolna liczy się z treści zdania między `$` i `*`. Symulator sprawdza
